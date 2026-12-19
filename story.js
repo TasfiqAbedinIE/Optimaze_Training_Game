@@ -41,14 +41,13 @@ export function gameDuration(realSeconds){
 export function countdown(container,deadline,done){
  const timer=document.createElement('p')
  timer.className='storyTimer'
- timer.setAttribute('role','timer')
+ timer.textContent='.....'
  container.append(timer)
  function tick(){
   if(!timer.isConnected)return
   const left=deadline-Date.now()
   if(left<=0){timer.remove();done();return}
-  timer.textContent='Next dialogue in '+gameDuration(left/1000)
-  setTimeout(tick,Math.min(realSecondsPerGameMinute*1000/60,left))
+  setTimeout(tick,Math.min(1000,left))
  }
  tick()
 }

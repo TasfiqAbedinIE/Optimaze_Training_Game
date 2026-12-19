@@ -50,9 +50,11 @@ try{
  assert.equal(calls[0].game_name,"Samira")
  await page.locator("#body button").first().click()
  await page.locator('.storyTimer').waitFor()
+ assert.equal(await page.textContent('.storyTimer'),'.....')
  const due=saved.outcome.readyAt
  await page.reload()
  await page.locator('.storyTimer').waitFor()
+ assert.equal(await page.textContent('.storyTimer'),'.....')
  assert.equal(saved.outcome.readyAt,due)
  await page.getByText(/Your ID checks out/).waitFor()
  assert.ok(Date.now()>=due)

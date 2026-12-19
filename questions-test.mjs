@@ -42,6 +42,7 @@ try{
  await click('Preview')
  await p.locator('.trial button').nth(1).click()
  await p.locator('.trial .storyTimer').waitFor()
+ assert.equal(await p.textContent('.trial .storyTimer'),'.....')
  assert.equal(await p.locator('.trial').getByText(/I can check/).count(),0)
  await p.locator('.trial').getByText(/I can check with HR/).waitFor()
  await p.locator('.trial button').first().click()
