@@ -1,0 +1,40 @@
+{
+  "code": "D1M2",
+  "title": "HR orientation",
+  "location": "HR",
+  "revision": 1,
+  "start": "welcome",
+  "nodes": [
+    {
+      "id": "welcome",
+      "type": "dialogue",
+      "speaker": "Ms. Farzana",
+      "text": "Welcome to HR. Please sign the joining register so we can record your arrival.",
+      "choices": [
+        {
+          "id": "a1",
+          "answer": "Sign the register",
+          "next": "signed",
+          "effects": {
+            "Respect": 0,
+            "Communication": 0,
+            "Integrity": 0,
+            "Patience": 0,
+            "Responsibility": 0
+          },
+          "conditions": {},
+          "delaySeconds": 0
+        }
+      ],
+      "nextModule": ""
+    },
+    {
+      "id": "signed",
+      "type": "complete",
+      "speaker": "Ms. Farzana",
+      "text": "Thank you. Your arrival is recorded.",
+      "choices": [],
+      "nextModule": ""
+    }
+  ]
+}

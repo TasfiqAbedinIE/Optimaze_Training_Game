@@ -1,0 +1,160 @@
+{
+  "code": "D1M1",
+  "nodes": [
+    {
+      "id": "gate",
+      "text": "Good morning, and welcome! You must be a new joiner. I need to verify your identity before I can let you in.",
+      "type": "question",
+      "choices": [
+        {
+          "id": "a1",
+          "next": "n1",
+          "answer": "Good morning! Of course. Please confirm my identity with HR. I'll wait right here.",
+          "effects": {
+            "Respect": 2,
+            "Patience": 1,
+            "Integrity": 1,
+            "Communication": 2,
+            "Responsibility": 2
+          },
+          "conditions": {},
+          "delaySeconds": 0
+        },
+        {
+          "id": "a2",
+          "next": "n2",
+          "answer": "Just let me through, I'm in a hurry.",
+          "effects": {
+            "Respect": 0,
+            "Patience": 0,
+            "Integrity": 0,
+            "Communication": 1,
+            "Responsibility": 0
+          },
+          "conditions": {},
+          "delaySeconds": 0
+        },
+        {
+          "id": "a3",
+          "next": "n3",
+          "answer": "Move aside. I don't have time for this.",
+          "effects": {
+            "Respect": -2,
+            "Patience": -1,
+            "Integrity": 0,
+            "Communication": 0,
+            "Responsibility": -1
+          },
+          "conditions": {},
+          "delaySeconds": 0
+        }
+      ],
+      "speaker": "Guard",
+      "nextModule": ""
+    },
+    {
+      "id": "n1",
+      "text": "Thank you for your patience. This will take no more than five minutes. Please wait here.",
+      "type": "dialogue",
+      "choices": [
+        {
+          "id": "a1",
+          "next": "n4",
+          "answer": "Waiting!",
+          "effects": {
+            "Respect": 0,
+            "Patience": 0,
+            "Integrity": 0,
+            "Communication": 0,
+            "Responsibility": 0
+          },
+          "conditions": {},
+          "delaySeconds": 5
+        }
+      ],
+      "speaker": "Guard",
+      "nextModule": ""
+    },
+    {
+      "id": "n2",
+      "text": "Do you have your appointment letter? Please show it to me before you go in.",
+      "type": "question",
+      "choices": [
+        {
+          "id": "a1",
+          "next": "n4",
+          "answer": "Yes, here is my appointment letter. Please go ahead and check it.",
+          "effects": {
+            "Respect": 0,
+            "Patience": 0,
+            "Integrity": 0,
+            "Communication": 0,
+            "Responsibility": 1
+          },
+          "conditions": {},
+          "delaySeconds": 25
+        },
+        {
+          "id": "a2",
+          "next": "n4",
+          "answer": "I'm sorry, I forgot my appointment letter. Could you please confirm with HR?",
+          "effects": {
+            "Respect": 0,
+            "Patience": 0,
+            "Integrity": 0,
+            "Communication": 0,
+            "Responsibility": 0
+          },
+          "conditions": {},
+          "delaySeconds": 25
+        }
+      ],
+      "speaker": "Guard",
+      "nextModule": ""
+    },
+    {
+      "id": "n3",
+      "text": "I'm sorry, but HR has been informed of your behavior and has decided to end your application. Thank you for your time. Goodbye.",
+      "type": "game_over",
+      "choices": [],
+      "speaker": "Guard",
+      "nextModule": ""
+    },
+    {
+      "id": "n4",
+      "text": "You are cleared to enter. Report to Ms. Farzana at HR.",
+      "type": "exploration",
+      "choices": [
+        {
+          "id": "a1",
+          "answer": "Enter HR",
+          "next": "arrived",
+          "effects": {
+            "Respect": 0,
+            "Communication": 0,
+            "Integrity": 0,
+            "Patience": 0,
+            "Responsibility": 0
+          },
+          "conditions": {},
+          "delaySeconds": 0
+        }
+      ],
+      "speaker": "Find HR Building",
+      "nextModule": "",
+      "target": "HR"
+    },
+    {
+      "id": "arrived",
+      "type": "complete",
+      "speaker": "Reception",
+      "text": "You found HR. Ms. Farzana is ready to meet you.",
+      "nextModule": "D1M2",
+      "choices": []
+    }
+  ],
+  "start": "gate",
+  "title": "First impressions",
+  "location": "Factory gate",
+  "revision": 9
+}

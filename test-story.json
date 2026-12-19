@@ -1,0 +1,239 @@
+{
+  "code": "D1M1",
+  "title": "First impressions",
+  "location": "Factory gate",
+  "start": "gate",
+  "revision": 1,
+  "nodes": [
+    {
+      "id": "gate",
+      "type": "question",
+      "speaker": "Guard",
+      "text": "Good morning! First day? I need to verify your ID before you go in.",
+      "nextModule": "",
+      "choices": [
+        {
+          "id": "a1",
+          "answer": "Good morning! Here’s my ID. Where do I sign in?",
+          "next": "department",
+          "conditions": {},
+          "effects": {
+            "Respect": 2,
+            "Communication": 2,
+            "Integrity": 1,
+            "Patience": 1,
+            "Responsibility": 2
+          },
+          "delaySeconds": 0
+        },
+        {
+          "id": "a2",
+          "answer": "I forgot my ID. Can you help me check in?",
+          "next": "verify",
+          "conditions": {},
+          "effects": {
+            "Respect": 1,
+            "Communication": 1,
+            "Integrity": 2,
+            "Patience": 2,
+            "Responsibility": 0
+          },
+          "delaySeconds": 0
+        },
+        {
+          "id": "a3",
+          "answer": "Step aside. I’m going in without a check.",
+          "next": "dismissed",
+          "conditions": {},
+          "effects": {
+            "Respect": -2,
+            "Communication": 0,
+            "Integrity": 0,
+            "Patience": -1,
+            "Responsibility": -1
+          },
+          "delaySeconds": 0
+        }
+      ]
+    },
+    {
+      "id": "department",
+      "type": "question",
+      "speaker": "Guard",
+      "text": "Your ID checks out. Which team are you joining?",
+      "nextModule": "",
+      "choices": [
+        {
+          "id": "a1",
+          "answer": "Industrial Engineering. Could you point me to their office?",
+          "next": "welcome",
+          "conditions": {},
+          "effects": {
+            "Respect": 1,
+            "Communication": 2,
+            "Integrity": 1,
+            "Patience": 0,
+            "Responsibility": 1
+          },
+          "delaySeconds": 0
+        },
+        {
+          "id": "a2",
+          "answer": "I’m unsure. Could we check my joining letter?",
+          "next": "directions",
+          "conditions": {},
+          "effects": {
+            "Respect": 1,
+            "Communication": 1,
+            "Integrity": 2,
+            "Patience": 1,
+            "Responsibility": -1
+          },
+          "delaySeconds": 0
+        },
+        {
+          "id": "a3",
+          "answer": "I don’t have time for questions.",
+          "next": "refused",
+          "conditions": {},
+          "effects": {
+            "Respect": -3,
+            "Communication": -1,
+            "Integrity": 0,
+            "Patience": -1,
+            "Responsibility": 0
+          },
+          "delaySeconds": 0
+        }
+      ]
+    },
+    {
+      "id": "verify",
+      "type": "question",
+      "speaker": "Guard",
+      "text": "I can check with HR. Do you have your appointment letter?",
+      "nextModule": "",
+      "choices": [
+        {
+          "id": "a1",
+          "answer": "Yes, here it is. I’ll wait for clearance.",
+          "next": "temporary",
+          "conditions": {},
+          "effects": {
+            "Respect": 1,
+            "Communication": 1,
+            "Integrity": 1,
+            "Patience": 2,
+            "Responsibility": 1
+          },
+          "delaySeconds": 0
+        },
+        {
+          "id": "a2",
+          "answer": "No. Please call HR to verify my name.",
+          "next": "call",
+          "conditions": {},
+          "effects": {
+            "Respect": 1,
+            "Communication": 1,
+            "Integrity": 2,
+            "Patience": 1,
+            "Responsibility": 0
+          },
+          "delaySeconds": 0
+        },
+        {
+          "id": "a3",
+          "answer": "I’ll use my friend’s badge instead.",
+          "next": "dismissed",
+          "conditions": {},
+          "effects": {
+            "Respect": 0,
+            "Communication": 0,
+            "Integrity": -2,
+            "Patience": 0,
+            "Responsibility": -1
+          },
+          "delaySeconds": 0
+        }
+      ]
+    },
+    {
+      "id": "call",
+      "type": "question",
+      "speaker": "Guard",
+      "text": "HR confirmed your name. Will you return the temporary pass at the end of your shift?",
+      "nextModule": "",
+      "choices": [
+        {
+          "id": "a1",
+          "answer": "Yes, I’ll bring it back here.",
+          "next": "temporary",
+          "conditions": {},
+          "effects": {
+            "Respect": 1,
+            "Communication": 1,
+            "Integrity": 1,
+            "Patience": 0,
+            "Responsibility": 2
+          },
+          "delaySeconds": 0
+        },
+        {
+          "id": "a2",
+          "answer": "No, I’ll keep it for tomorrow.",
+          "next": "refused",
+          "conditions": {},
+          "effects": {
+            "Respect": 0,
+            "Communication": 0,
+            "Integrity": 0,
+            "Patience": 0,
+            "Responsibility": -1
+          },
+          "delaySeconds": 0
+        }
+      ]
+    },
+    {
+      "id": "welcome",
+      "type": "complete",
+      "speaker": "Guard",
+      "text": "Welcome! The IE office is marked on your map.",
+      "nextModule": "",
+      "choices": []
+    },
+    {
+      "id": "directions",
+      "type": "complete",
+      "speaker": "Guard",
+      "text": "Your letter says Industrial Engineering. Follow the sign for the IE office.",
+      "nextModule": "",
+      "choices": []
+    },
+    {
+      "id": "temporary",
+      "type": "complete",
+      "speaker": "Guard",
+      "text": "HR approved your temporary pass. Please return it here after your shift.",
+      "nextModule": "",
+      "choices": []
+    },
+    {
+      "id": "dismissed",
+      "type": "game_over",
+      "speaker": "Guard",
+      "text": "That’s a serious security violation. Your employment ends here.",
+      "nextModule": "",
+      "choices": []
+    },
+    {
+      "id": "refused",
+      "type": "game_over",
+      "speaker": "Guard",
+      "text": "I can’t clear you for this shift. HR has ended your placement.",
+      "nextModule": "",
+      "choices": []
+    }
+  ]
+}

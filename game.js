@@ -1,21 +1,16 @@
-import {career} from './career.js'
 import {room,walkable} from './cutting.js'
 import {doors,draw,sites,clear,route} from './map.js'
 const $=s=>document.querySelector(s),dialog=$('dialog'),body=$('#body')
-const missions=[
- ['Cutting','Measure cycle time','Mina timed five identical cuts. Find the average seconds per piece.','28, 32, 29, 31 and 30 seconds','Add all five observations and divide by five.',30,'seconds','150 ÷ 5 = 30 seconds per piece.'],
- ['Sewing','Calculate SMV','Rafi needs the standard minute value for one seam.','Average time 40 seconds. Performance rating 90%. Add 15% of normal time as allowance.','Convert seconds to minutes, multiply by the rating, then multiply by 1.15.',0.69,'minutes','40 × 0.90 = 36 normal seconds. With allowance that becomes 41.4 seconds, or 0.69 minutes.'],
- ['Printing','Check labor productivity','Lina printed 480 good shirts with her team. Find good shirts per labor-hour.','6 operators each worked 8 hours.','Divide good output by total hours worked by all operators.',10,'shirts per labor-hour','480 ÷ (6 × 8) = 10 shirts per labor-hour.'],
- ['Embroidery','Balance the line','Help Noor meet a 40-second target at every station.','Station B can hand off independent 5-second tasks to A and C.','The slowest station sets the pace. Bring all three to 40 seconds.',null,'','All stations now take 40 seconds. Ideal output rises from 72 to 90 pieces per hour.'],
- ['Store','Check fabric stock','The store started with 320 meters of fabric. How many meters remain?','Received 80 meters and issued 145 meters to Cutting.','Add receipts and subtract issues.',255,'meters','320 + 80 - 145 = 255 meters remaining.']
-]
-let db,user,done=[],next,x=32,y=304,path=[],near=-1,keys=new Set(),busy=false
-const places=[...missions.map(m=>m[0]),'HR','IE Office']
-const story=career({show,visit,refresh,places})
-$('#journal').onclick=story.journal
+import fallback from './gate.json'
+import hr from './hr.json'
+import {places,advance,available,countdown,gameClock} from './story.js'
+import {openEditor} from './editor.js'
+let task=fallback
+import {toolbox} from "./tools.js"
+let user,x=32,y=304,path=[],near=-1,keys=new Set(),busy=false,inside=false
 const labels=places.map((name,i)=>{
  let el=document.createElement('button')
- el.onclick=()=>visit(i);$('section').append(el);return el
+ el.textContent=name;el.onclick=()=>{if(!mission())visit(i)};$('section').append(el);return el
 })
 const canvas=$('canvas')
 const world=$('#world'),view=$('section'),enter=$('#enter')
@@ -25,80 +20,83 @@ labels.forEach((el,i)=>{
  el.style.left=(x+w/2)/6+'%'
  el.style.top=(y+(side==='south'?(h-32)/2:h*.16))/3.6+'%'
 })
-let inside=false,assigned=false
-const stops=[[300,136],[166,186],[300,326]]
-const signs=['Mina · Supervisor','Table 01','Exit'].map((name,i)=>{
- const el=document.createElement('button')
- el.textContent=name
- el.hidden=true
- el.style.left=stops[i][0]/6+'%'
- el.style.top=[65,76,347][i]/3.6+'%'
- el.onclick=()=>go(...stops[i])
- world.append(el)
- return el
-})
+import {arrival} from './arrival.js'
+import './arrival.css'
+const scene=document.createElement('div')
+scene.id='arrival'
+scene.hidden=true
+scene.innerHTML='<div class="road"><canvas height="288" aria-label="Staff bus and new recruits at the factory security checkpoint"></canvas><button id="skip">Skip intro ›</button></div><div id="chat" class="locked" aria-live="polite"></div>'
+dialog.before(scene)
+const chat=$('#chat')
+let animation,previous=''
+$('#skip').onclick=()=>animation.finish()
+function leaveScene(){
+ scene.hidden=true
+ dialog.append(body)
+ previous=''
+ animation=null
+}
+function conversation(){
+ dialog.close()
+ if(scene.hidden){
+  scene.hidden=false
+  animation=arrival(scene.querySelector('canvas'))
+  if(state.outcome)animation.finish()
+  chat.hidden=true
+  $('#skip').hidden=false
+  chat.append(body)
+ }
+ body.innerHTML='<small></small><div class="last"></div><article><h2></h2><p></p></article><div class="answers"></div><footer></footer>'
+ if(previous){
+  const line=document.createElement('span')
+  line.textContent=previous
+  body.querySelector('.last').append(line)
+ }
+ chat.scrollTop=0
+}
+
 function go(a,b){
  keys.clear()
  path=route(x,y,a,b,inside?walkable:clear)
  updateEntrance()
 }
-function switchRoom(value){
+function switchRoom(value,gate=false,point){
  inside=value
  keys.clear();path=[]
- ;[x,y]=inside?[300,280]:[158,238]
+ ;[x,y]=point??(inside?[300,280]:gate?[32,304]:[158,238])
  labels.forEach(el=>el.hidden=inside)
  near=-1;enter.hidden=true
  canvas.setAttribute('aria-label',inside?'Cutting floor':'Garment factory campus')
  view.scrollLeft=x/600*world.clientWidth-view.clientWidth/2
  view.scrollTop=y/360*world.clientHeight-view.clientHeight/2
  updateEntrance()
+ rememberPosition()
 }
 function interact(){
- if(near<0)return
+ if(near<0||busy)return
+ const q=mission()
+ if(!inside&&q&&places[near]===q.target){
+  const building=places[near]
+  keys.clear();path=[]
+  return run(async()=>{
+   await change('enter',{module:task.code,node:q.id,revision:task.revision,building,choice:q.choices[0].id})
+   presentOutcome()
+  })
+ }
  if(!inside){
-  if(near===0&&(story.isPractice()||story.goal()===0))return switchRoom(true)
-  if(story.isPractice()&&near<5)return quest(near)
-  return story.isPractice()?story.journal():story.meet(near)
- }
- if(near===2)return switchRoom(false)
- if(!story.isPractice()){
-  if(near===0)return story.meet(0)
-  return go(...stops[0])
- }
- if(near===0){
-  show('<small>MINA · CUTTING SUPERVISOR</small><h2>Welcome to the cutting floor</h2><p>We need a cycle time for our next order. Go to Table 01 and record five cuts of the same pattern. Each cycle ends when one piece is ready.</p><p>Find the average seconds per piece. You can use the hint if you need it.</p><button>Go to Table 01</button>')
-  $('#body button').onclick=()=>{assigned=true;dialog.close();go(...stops[1])}
- }else if(!assigned){
-  show('<h2>Table 01</h2><p>Check in with Mina for your first assignment.</p><button>Find Mina</button>')
-  $('#body button').onclick=()=>{dialog.close();go(...stops[0])}
- }else{
-  const samples=[28,32,29,31,30]
-  show('<small>TABLE 01 · TIME STUDY</small><h2>Cycle observations</h2><p>Read the saved stopwatch laps for five consecutive pieces.</p><ol></ol><button>Read lap 1</button>')
-  const btn=$('#body button')
-  let j=0
-  btn.onclick=()=>{
-   if(j===samples.length)return quest(0)
-   $('#body ol').insertAdjacentHTML('beforeend','<li>'+samples[j++]+' seconds</li>')
-   btn.textContent=j===samples.length?'Calculate average':'Read lap '+(j+1)
-  }
- }
+ if(near===0)return switchRoom(true)
+ show("<h2>"+places[near]+"</h2><p>No tasks assigned.</p>")
+ }else switchRoom(false)
 }
 function updateEntrance(){
  if(inside){
-  near=path.length?-1:stops.findIndex(([a,b])=>Math.abs(x-a)<=22&&Math.abs(y-b)<=18)
-  signs.forEach((el,i)=>{
-   el.hidden=i===near
-   el.classList.toggle('active',i===(story.isPractice()&&assigned?1:0))
-  })
+  near=!path.length&&Math.abs(x-300)<24&&y>=308?0:-1
   enter.hidden=near<0
-  if(near>=0){
-   enter.textContent=['Talk to Mina [E]',story.isPractice()?'Inspect Table 01 [E]':'Find Mina [E]','Leave Cutting [E]'][near]
-   enter.style.left=signs[near].style.left
-   enter.style.top=signs[near].style.top
-  }
+  enter.textContent="Exit Cutting [E]"
+  enter.style.left="50%"
+  enter.style.top="80%"
   return
  }
- signs.forEach(el=>el.hidden=true)
  const i=path.length?-1:doors.findIndex(([a,b])=>Math.abs(x-a)<=12&&Math.abs(y-b)<=12)
  if(i===near)return
  near=i
@@ -109,48 +107,34 @@ function updateEntrance(){
  enter.style.top=(doors[i][1]-34)/3.6+'%'
 }
 enter.onclick=interact
-function refresh(){
- story.paint()
- next=!story.isPractice()?story.goal():missions.findIndex((_,i)=>!done.includes(i))
- labels.forEach((el,i)=>{el.classList.toggle('active',next===i);el.textContent=(story.isPractice()&&done.includes(i)?'✓ ':'')+places[i]})
- $('#xp').textContent=(done.length*100+story.xp())+' XP'
- $('#account').textContent=user?'Account ▾':'Guest ▾'
-}
 function show(html){
- keys.clear();path=[];body.innerHTML=html
+ leaveScene()
+ keys.clear();path=[];dialog.classList.remove("locked");body.innerHTML=html
  if(!dialog.open)dialog.showModal()
 }
-$('#close').onclick=()=>dialog.close()
-function log(){
- if(!story.isPractice())return story.journal()
- show('<small>JUNIOR INDUSTRIAL ENGINEER</small><h2>Shift 01 · Quest log</h2>'+missions.map((m,i)=>'<button>'+ (done.includes(i)?'✓ ':'')+m[0]+' · '+m[1]+'</button>').join('')+'<p>'+(user?'Signed in':'Guest progress saves on this browser.')+'</p>')
- body.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>visit(i))
+$('#close').onclick=()=>{
+ if(!busy)$('#auth')?guest():dialog.close()
 }
-$('#help').onclick=()=>{
- show(`<h2>How to play</h2>
- <p>Follow the gold marker and open your journal for appointments. Two seconds of exploration advance the clock by one minute. Practice mode pauses your training day.</p>
- <p><em>Visit</em> Click or tap a building or its name to walk there automatically.</p>
- <p><em>Walk</em> Use WASD or the arrow keys. At a door, tap the entrance prompt or press E. Walk away to dismiss it. Tap any open field or road to move.</p>
- <p>Inside Cutting, select Mina or walk up to her and press E. In practice mode, follow her instructions at Table 01. Use the south exit to return outside.</p>
- <p>Check your answer to earn 100 XP per department. Open Hint if you get stuck. Press Esc or select × to close a dialogue.</p>
- <button>Quest log</button>`)
- $('#body button').onclick=log
+dialog.oncancel=e=>{
+ if(dialog.classList.contains("locked"))return e.preventDefault();if(busy||$('#auth')){
+  e.preventDefault()
+  if(!busy)guest()
+ }
 }
+$("#help").onclick=()=>show("<h2>How to play</h2><p>Walk with WASD or arrow keys. Click-to-walk is available outside missions. Press E at a door. Leave Cutting through the south exit.</p><p>Review your scores in Behavior. Any negative score ends the game.</p>")
 function visit(i){
  dialog.close()
- if(inside&&i===0)return go(...stops[story.isPractice()&&assigned?1:0])
  if(inside)switchRoom(false)
  keys.clear()
  path=route(x,y,...doors[i])
  updateEntrance()
 }
 canvas.onclick=e=>{
+ if(mission())return
  const rect=canvas.getBoundingClientRect()
  const a=(e.clientX-rect.left)*600/rect.width,b=(e.clientY-rect.top)*360/rect.height
  if(inside){
-  if(Math.abs(a-300)<20&&Math.abs(b-97)<22)return go(...stops[0])
-  if(a>=93&&a<=237&&b>=87&&b<=169)return go(...stops[1])
-  if(b>333&&Math.abs(a-300)<40)return go(...stops[2])
+ if(b>333&&Math.abs(a-300)<40)return go(300,326)
   return go(a,b)
  }
  const i=sites.findIndex(([u,v,w,h])=>a>=u&&a<=u+w&&b>=v&&b<=v+h)
@@ -158,12 +142,12 @@ canvas.onclick=e=>{
  else {path=route(x,y,a,b);updateEntrance()}
 }
 window.onkeydown=e=>{
- if(dialog.open)return
+ if(dialog.open||busy||(!passed()&&!mission()))return
  const k=e.key.toLowerCase()
  if(k==='e'){
   if(e.repeat)return
   if(near>=0)interact()
-  else log()
+  else if(passed())report(true)
  }else if(['w','a','s','d','arrowleft','arrowright','arrowdown','arrowup'].includes(k)){
   e.preventDefault();path=[];keys.add(k)
  }
@@ -172,7 +156,14 @@ window.onkeyup=e=>keys.delete(e.key.toLowerCase())
 window.onblur=()=>keys.clear()
 let last=0,budget=0
 function frame(t){
- story.tick(Math.min(500,t-last))
+ if(animation){
+  if(animation.render(t)&&chat.hidden){
+   chat.hidden=false
+   $("#skip").hidden=true
+  }
+  last=t
+  return requestAnimationFrame(frame)
+ }
  budget+=Math.min(12,(t-last)*.2)
  last=t
  const ox=x,oy=y
@@ -188,74 +179,348 @@ function frame(t){
  }
  const moving=x!==ox||y!==oy
  if(moving){
+  rememberPosition()
   updateEntrance()
   view.scrollLeft=x/600*world.clientWidth-view.clientWidth/2
   view.scrollTop=y/360*world.clientHeight-view.clientHeight/2
  }
- draw(x,y,inside||near===next?-1:next,t,moving,inside?room:null);requestAnimationFrame(frame)
+ draw(x,y,-1,t,moving,inside?room:null);requestAnimationFrame(frame)
 }
-function quest(i){
- let [name,title,prompt,data,hint,answer,unit,solution]=missions[i],loads=[35,50,35]
- show('<small>'+name.toUpperCase()+' / 100 XP</small><h2>'+title+'</h2><p>'+prompt+'</p><p>'+data+'</p><form>'+
- (answer?'<label>Answer in '+unit+'<input required type="number" min="0" step="any" autofocus></label>':'<div id="bars"></div>')+
- '<details><summary>Hint</summary>'+hint+'</details><button>Check answer</button><p role="status"></p></form>')
- function bars(){
- $('#bars').innerHTML=loads.map((n,j)=>'<div>'+'ABC'[j]+'<meter value="'+n+'" max="55"></meter>'+n+' s</div>').join('')+'<button type="button">B → A</button><button type="button">B → C</button><button type="button">Reset</button>'
- $('#bars').querySelectorAll('button').forEach((btn,j)=>btn.onclick=()=>{
- if(j===2)loads=[35,50,35]
- else if(loads[1]>40){loads[1]-=5;loads[j*2]+=5}
- bars()
+const project=import.meta.env.VITE_SUPABASE_PROJECT_ID
+const apiKey=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+const sessionKey='shiftcraft-session-'+project
+const configured=project && apiKey?.startsWith('sb_publishable_')
+
+async function account(op,fields={},rpc="game_account"){
+ const response=await fetch('https://'+project+'.supabase.co/rest/v1/rpc/'+rpc,{
+  method:'POST',headers:{apikey:apiKey,'Content-Type':'application/json'},
+  body:JSON.stringify({op,...fields}),signal:AbortSignal.timeout(15000)
  })
+ if(!response.ok)throw new Error(fields.action==='publish'?'Check module links or reload the latest revision.':'Game service unavailable. Please retry.')
+ const data=await response.json()
+ if(data.expired && fields.ticket===sessionStorage.getItem(sessionKey)){
+  sessionStorage.removeItem(sessionKey)
+  if(user){user=null;accountScreen()}
  }
- if(!answer)bars()
- $('form').onsubmit=e=>{
- e.preventDefault()
- if(answer?Math.abs($('input').valueAsNumber-answer)>0.00001:Math.max(...loads)>40){
- $('[role=status]').textContent=answer?'Try again. Check the units and open the hint.':'A station still exceeds 40 seconds. Reset to try another split.';return
- }
- let fresh=!done.includes(i)
- if(fresh){done.push(i);save(i);refresh()}
- show('<small>'+(fresh?'+100 XP':'REVIEW')+'</small><h2>'+(next<0?'Shift complete!':'Good work!')+'</h2><p>'+solution+'</p><button>'+(next<0?'Review shift':'Visit '+missions[next][0])+'</button>')
- $('#body button').onclick=()=>next<0?log():visit(next)
- }
-}
-function guest(){user=null;done=JSON.parse(localStorage.getItem('shift01')||'[]');story.load()}
-function save(i){
- if(!user)localStorage.setItem('shift01',JSON.stringify(done))
- else db.from('shift_one').upsert({player:user.id,mission:i}).then(({error})=>{if(error)alert('Cloud save failed. Replay this station after signing in again.')})
-}
-async function loadUser(u){
- const {data,error}=await db.from('shift_one').select('mission').eq('player',u.id)
- if(error)throw error
- user=u;done=data.map(row=>row.mission);story.load(u.id)
+ if(data.error)throw new Error(data.error)
+ return data
 }
 $('#account').onclick=()=>{
- if(!db)return show('<h2>Guest engineer</h2>Progress saves in this browser. Accounts become available when the factory connects to Supabase.')
+ if(busy)return
+ if(!configured){
+  show('<h2>Guest engineer</h2><p>Progress saves in this browser.</p><button>Reset</button>')
+  $('#body button').onclick=resetMenu
+  return
+ }
  if(user){
- show('<h2>Account</h2><p></p><button>Sign out</button>')
- $('#body p').textContent=user.email
- $('#body button').onclick=async()=>{const {error}=await db.auth.signOut();if(error)return alert(error.message);guest()}
- return
+  show('<h2>Account</h2><p></p><button>Sign out</button><button id="reset">Reset</button>')
+  $('#reset').onclick=resetMenu
+  editorButton()
+  $('#body p').textContent=user.username+' · '+user.email
+  $('#body button').onclick=async()=>{
+   if(busy)return
+   busy=true
+   try{
+    await account('logout',{ticket:user.token})
+   }catch{alert('Signed out locally. The server session could not be revoked and will expire within 24 hours.')}
+   finally{busy=false;sessionStorage.removeItem(sessionKey);guest()}
+  }
+  return
  }
- show('<h2>Engineer account</h2>Guest and account saves are separate.<form><input type="email" required placeholder="Email"><input type="password" minlength="6" required placeholder="Password"><button>Sign in</button><button value="new">Create account</button><p></p></form>')
- $('form').onsubmit=async e=>{
- e.preventDefault();if(busy)return;busy=true
- const form=e.target
- try{
- const {data,error}=await db.auth[e.submitter?.value==='new'?'signUp':'signInWithPassword']({email:form.elements[0].value,password:form.elements[1].value})
- if(error)throw error
- if(data.session){await loadUser(data.user)}
- else form.querySelector('p').textContent='Check your email to confirm your account.'
- }catch(err){form.querySelector('p').textContent=err.message}finally{busy=false}
+ accountScreen()
+}
+function accountScreen(){
+ show(`<div class="entry">
+ <div class="skyline">
+  <h1>Optimizar <span>- The Game</span></h1>
+ </div>
+ <form id="auth">
+  <small>ENGINEER ACCESS</small>
+  <h2>Welcome to the factory</h2>
+  <div class="modes">
+   <button type="button" aria-pressed="true">Log in</button>
+   <button type="button" aria-pressed="false">Sign up</button>
+  </div>
+  <label hidden>Username <span>· Your name in the game</span>
+   <input name="player" disabled required maxlength="30" autocomplete="nickname">
+  </label>
+  <label>Email<input type="email" name="mail" required maxlength="254" autocomplete="username"></label>
+  <label for="password">Password</label>
+  <div class="password"><input id="password" type="password" name="pw" required minlength="8" maxlength="72" autocomplete="current-password">
+   <button type="button" id="reveal" aria-label="Show password">Show</button>
+  </div>
+  <span>At least 8 characters.</span>
+  <div role="status"></div>
+  <button type="submit">Log in</button>
+  <button type="button" id="guest">Continue as guest</button>
+  <span>Guest progress stays separate on this device.</span>
+ </form></div>`)
+
+ const form=$('#auth'), {player,mail,pw}=form.elements
+ const reveal=$('#reveal')
+ function showPassword(visible){
+  pw.type=visible?'text':'password'
+  reveal.textContent=visible?'Hide':'Show'
+  reveal.setAttribute('aria-label',reveal.textContent+' password')
+ }
+ reveal.onclick=()=>showPassword(pw.type==='password')
+ const status=form.querySelector('[role=status]')
+ const submit=form.querySelector('[type=submit]')
+ const modes=form.querySelectorAll('.modes button')
+ function switchMode(signup){
+  showPassword(false)
+  player.parentElement.hidden=player.disabled=!signup
+  modes[0].setAttribute('aria-pressed',!signup)
+  modes[1].setAttribute('aria-pressed',signup)
+  pw.autocomplete=signup?'new-password':'current-password'
+  pw.value=status.textContent=''
+  submit.textContent=signup?'Create account':'Log in'
+  ;(signup?player:mail).focus()
+ }
+ modes[0].onclick=()=>switchMode(false)
+ modes[1].onclick=()=>switchMode(true)
+ $('#guest').onclick=guest
+ form.onsubmit=async e=>{
+  e.preventDefault()
+  if(busy)return
+  const signup=!player.disabled
+  if(signup&&!player.value.trim())return status.textContent='Enter your game name.'
+  if([...pw.value].length<8)return status.textContent='Use at least 8 characters.'
+  if(new TextEncoder().encode(pw.value).length>72)return status.textContent='Password is too long.'
+  const fields={mail:mail.value.trim(),pw:pw.value}
+  if(signup)fields.game_name=player.value.trim()
+  busy=true
+  form.inert=true
+  status.textContent='Please wait…'
+  try{
+   await loadUser(await account(signup?'signup':'login',fields))
+  }catch(err){status.textContent=err.message}
+  finally{busy=false;form.inert=false}
  }
 }
-guest();requestAnimationFrame(frame)
-const id=import.meta.env.VITE_SUPABASE_PROJECT_ID,key=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
-if(id&&key?.startsWith('sb_publishable_')){
- try{
- const {createClient}=await import('@supabase/supabase-js')
- db=createClient('https://'+id+'.supabase.co',key)
- const {data}=await db.auth.getSession()
- if(data.session)await loadUser(data.session.user)
- }catch(err){alert('Could not restore account. '+err.message)}
+const guestKey='optimizar-D1M1'
+let state={}
+const waiting=()=>state.outcome?.readyAt>Date.now()
+const passed=()=>!waiting()&&state.outcome&&(state.outcome.status?state.outcome.status==='passed':!Object.values(state.outcome.scores).some(v=>v<0))
+async function storyRPC(action,payload={},ticket=user?.token){
+ const data=await account(undefined,{action,payload,ticket},'game_story')
+ if(data.serverNow){
+  data.runId=data.startedAt
+  const offset=Date.now()-data.serverNow
+  if(data.startedAt)data.startedAt+=offset
+  if(data.outcome?.readyAt)data.outcome.readyAt+=offset
+ }
+ return data
 }
+async function published(code){
+ if(configured){
+  try{
+   const doc=await storyRPC('play',{code},null)
+   if(doc)return doc
+  }catch(e){if(!['D1M1','D1M2'].includes(code))throw e}
+ }
+ if(code==='D1M2')return hr
+ if(code!=='D1M1')throw Error('Module unavailable.')
+ return fallback
+}
+function editorButton(){
+ if(!user||!state.editor)return
+ button('Story editor',()=>run(async()=>{
+  const {stories}=await storyRPC('editor')
+  openEditor(stories,async doc=>(await storyRPC('publish',doc)).stories,()=>run(async()=>{await change("load");start()}))
+ }))
+}
+const tools=toolbox(show,()=>state.notes,memo=>change('notes',{memo}))
+async function change(action,fields={}){
+ if(user){
+  state=await storyRPC(action,fields)
+  task=state.story
+ }else{
+  const saved=JSON.parse(localStorage.getItem(guestKey)||'{"notes":""}')
+  if(action==='reset')saved.outcome=null
+  if(action==='reset'||action==='load')task=await published(saved.outcome?.module||'D1M1')
+  if(!saved.startedAt||action==='reset')saved.startedAt=Date.now()
+  if(action==='answer'||action==='enter'){
+   if(saved.outcome&&(saved.outcome.node!==fields.node||saved.outcome.module!==task.code||saved.outcome.revision!==task.revision||saved.outcome.status!=='active'||saved.outcome.readyAt>Date.now()))throw Error('Progress changed. Please reload.')
+   saved.outcome=advance(task,saved.outcome,fields.choice,fields.building)
+  }
+  if(action==='continue'){
+   if(saved.outcome?.status!=='passed'||!saved.outcome.nextModule)throw Error('Module locked.')
+   task=await published(saved.outcome.nextModule)
+   saved.outcome=advance(task,saved.outcome)
+  }
+  if(action==='notes')saved.notes=fields.memo
+  localStorage.setItem(guestKey,JSON.stringify(saved))
+  state=saved
+ }
+}
+const clock=$('#clock')
+function updateClock(){
+ const value=gameClock(state.startedAt?Date.now()-state.startedAt:0)
+ if(clock.textContent!==value)clock.textContent=value
+}
+setInterval(updateClock,250)
+function mission(){
+ const r=state.outcome
+ if(r?.status==='active'&&!waiting()&&r.revision===task.revision)
+  return task.nodes.find(n=>n.id===r.node&&n.type==='exploration')
+}
+// Keep walking coordinates local to this account and playthrough.
+let positionKey,positionTimer
+window.addEventListener('pagehide',()=>{
+ if(positionKey)localStorage.setItem(positionKey,JSON.stringify({x,y,inside}))
+})
+function rememberPosition(){
+ if(!positionKey)return
+ clearTimeout(positionTimer)
+ const key=positionKey,value=JSON.stringify({x,y,inside})
+ positionTimer=setTimeout(()=>localStorage.setItem(key,value),150)
+}
+function paint(){
+ const q=mission()
+ $('#mission').hidden=!q
+ labels.forEach(el=>el.disabled=!!q)
+ if(q){
+  $('#mission small').textContent=task.code+' / ACTIVE MISSION'
+  $('#mission h2').textContent=q.speaker
+  $('#mission p').textContent=q.text
+ }
+ $('#account').textContent=(user?.username||'Guest')+' ▾'
+ updateClock()
+ tools.disabled=!passed()
+ $('#journal').hidden=!passed()
+ $('main').inert=!passed()&&!q
+}
+async function run(fn){
+ if(busy)return
+ busy=true
+ body.inert=true
+ try{await fn()}catch(e){alert(e.message)}
+ finally{busy=false;body.inert=false}
+}
+function button(text,fn){
+ const b=document.createElement('button')
+ b.textContent=text
+ b.onclick=fn
+ ;(body.querySelector('footer')||body).append(b)
+ return b
+}
+function lock(){
+ dialog.classList.add('locked')
+ editorButton()
+ if(configured)button(user?'Sign out':'Log in',()=>run(async()=>{
+  if(user){
+   await account('logout',{ticket:user.token})
+   sessionStorage.removeItem(sessionKey)
+   user=null
+  }
+  accountScreen()
+ }))
+}
+function presentOutcome(){
+ if(waiting()||state.outcome.status==='active')gate()
+ else report()
+}
+function gate(){
+ if(mission()){
+  leaveScene();dialog.close();dialog.classList.remove('locked')
+  paint();updateEntrance()
+  return
+ }
+ const inline=task.code==='D1M1'
+ paint()
+ if(inline)conversation()
+ else show('<small></small><h2></h2><p></p>')
+ const r=state.outcome
+ const q=task.nodes.find(n=>n.id===(r?.node||task.start))
+ $('#body small').textContent=inline?'DAY 1 / MODULE 1  ·  '+task.location:task.code+' · '+task.title
+ if(!q||r&&r.revision!==task.revision){
+  $('#body p').textContent='The story changed. Restart to load the new version.'
+  const reset=button('Restart D1M1',restart)
+  if(inline)body.querySelector('.answers').append(reset)
+  return lock()
+ }
+ if(r?.readyAt>Date.now()){
+  $('#body h2').textContent=task.location
+  $('#body p').remove()
+  countdown(inline?body.querySelector('article'):body,r.readyAt,presentOutcome)
+  lock()
+  return
+ }
+ $('#body h2').textContent=inline?q.speaker:task.location+' · '+q.speaker
+ $('#body p').textContent=q.text
+ q.choices.filter(c=>available(c,r?.scores)).forEach(c=>{
+  const option=button(c.answer,()=>run(async()=>{
+   await change('answer',{module:task.code,node:q.id,choice:c.id,revision:task.revision})
+   if(inline)previous=c.answer
+   presentOutcome()
+  }))
+  if(inline)body.querySelector('.answers').append(option)
+ })
+ lock()
+}
+function report(status=false){
+ paint()
+ const ok=passed()
+ const inline=!status&&task.code==="D1M1"&&!scene.hidden
+ if(inline){
+  conversation()
+  body.querySelector('article h2').textContent=state.outcome.speaker||'Guard'
+  body.querySelector('article p').textContent=state.outcome.reply
+  body.querySelector('.answers').innerHTML='<h2>'+(ok?'Module complete':'Game over · You’re fired')+'</h2>'
+ }else show('<small>D1M1 · BEHAVIOR</small><h2>'+(ok?'Module complete':'Game over · You’re fired')+'</h2><p></p><dl></dl>')
+ $('#body small').textContent=status?'BEHAVIOR':task.code+' · '+task.location
+ if(!inline)$('#body p').textContent=(state.outcome.speaker||'Guard')+' — '+state.outcome.reply
+ if(ok&&state.outcome.nextModule)button('Continue to '+state.outcome.nextModule,()=>run(async()=>{
+  await change('continue')
+  gate()
+ }))
+ if(status)for(const [name,value] of Object.entries(state.outcome.scores)){
+  const row=document.createElement('div')
+  row.textContent=name+'  '+(value>0?'+':'')+value
+  if(value<0)row.style.color='#ad3021'
+  $('#body dl').append(row)
+ }
+ button(ok?'Explore campus':'Restart D1M1',ok?()=>{leaveScene();dialog.close()}:restart)
+ if(inline)body.querySelector('.answers').append(...body.querySelectorAll('footer button'))
+ if(!ok)lock();else button('Restart D1M1',resetMenu)
+}
+function restart(){return run(async()=>{await change('reset');start()})}
+function resetMenu(){
+ show('<h2>Restart D1M1?</h2><p>All modules and scores will restart. Your notes will be kept.</p>')
+ button('Restart',restart)
+}
+function start(){
+ leaveScene()
+ tools.reset()
+ positionKey='optimizar-position-'+(user?.email||'guest')+'-'+(state.runId||state.startedAt)
+ const p=JSON.parse(localStorage.getItem(positionKey)||'null')
+ if(p&&Number.isInteger(p.x)&&Number.isInteger(p.y)&&(p.inside?walkable:clear)(p.x,p.y))
+  switchRoom(!!p.inside,false,[p.x,p.y])
+ else switchRoom(false,true,doors[places.indexOf(state.checkpoint)])
+ paint()
+ if(!state.outcome||waiting()||state.outcome.status==='active')gate()
+ else if(!passed())report()
+ else dialog.close()
+}
+async function guest(){user=null;await change('load');start()}
+async function loadUser(data){
+ const saved=await storyRPC('load',{},data.token)
+ task=saved.story
+ sessionStorage.setItem(sessionKey,data.token)
+ user=data
+ state=saved
+ start()
+}
+$('#journal').onclick=()=>report(true)
+paint()
+requestAnimationFrame(frame)
+$('header').inert=true
+if(configured){
+ const ticket=sessionStorage.getItem(sessionKey)
+ if(ticket){
+  try{await loadUser({...await account('restore',{ticket}),token:ticket})}
+  catch(err){accountScreen();$('#auth [role=status]').textContent=err.message}
+ }else accountScreen()
+}else await guest()
+$('header').inert=false

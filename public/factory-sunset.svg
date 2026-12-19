@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 360">
+ <defs>
+  <linearGradient id="sky" x2="0" y2="1">
+   <stop stop-color="#124448"/><stop offset=".45" stop-color="#50918a"/><stop offset=".78" stop-color="#ffba70"/>
+  </linearGradient>
+  <pattern id="glass" width="44" height="38" patternUnits="userSpaceOnUse">
+   <path fill="#163b41" d="M4 0h34v30H4z"/>
+   <path fill="#ffce72" d="M8 4h11v8H8zm14 0h12v8H22zM8 15h11v11H8zm14 0h12v11H22z"/>
+  </pattern>
+  <g id="stack">
+   <path fill="#173942" d="M0 0h32l6 170H-6z"/>
+   <path fill="#bf5c42" d="M4 0h17v170H-1z"/>
+   <path stroke="#ffbc74" stroke-width="14" d="M3 22h19M2 52h20"/>
+   <path fill="#142f37" d="M-4 0v-8h40v8z"/>
+  </g>
+  <g id="tree">
+   <path fill="#113338" d="M-4 0v-30h-20v-24h9v-15h8v-9H8v9h9v15h8v24H5V0z"/>
+   <path fill="#267066" d="M-24-38v-16h9v-15h8v-9H8v9h9v8H3v8H-9v15z"/>
+  </g>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h600v360H0z"/>
+ <circle cx="166" cy="171" r="92" fill="#ffe69b" opacity=".15"/>
+ <circle cx="166" cy="171" r="69" fill="#ffe59b"/>
+ <g shape-rendering="crispEdges">
+ <path fill="#fff1be" opacity=".6" d="M0 116h48v-10h31v10h28v7H0zm192 32h72v-9h40v9h34v6H192zM0 167h155v5H0z"/>
+ <path stroke="#16383c" fill="none" stroke-width="4" d="M251 81h8v5h6v-5h8m13-20h7v5h6v-5h7m7 39h6v4h5v-4h6"/>
+ <path fill="#426967" d="M0 202h37v-32h33v27h21v-11h40v26h35v-15h31v-8h45v-26h13v36h60v-19h42v-32h63v65h180v147H0z"/>
+ <path fill="#dbe9c8" opacity=".4" d="M475 65V49h15V33h30V22h55V10h25v36h-70v7h-32v12zm-80 43V93h16V81h41v9h-20v8h-20v10z"/>
+ <use href="#stack" x="470" y="72"/><use href="#stack" x="390" y="114"/>
+ <path fill="#17343c" d="M0 248l122-64v48l120-64v48l120-64v57h238v151H0z"/>
+ <path fill="#bb6044" d="M0 258l111-58v49l120-65v49l120-65v192H0z"/>
+ <path fill="#f69b5e" d="M0 247l122-65v7L0 254zm122-17 120-64v7l-120 64zm120-16 120-64v7l-120 64z"/>
+ <path fill="url(#glass)" d="M0 266h350v67H0zm132-38h92v32h-92zm132 0h83v32h-83z"/>
+ <path fill="#285052" d="M362 218h238v142H362z"/>
+ <path fill="url(#glass)" d="M378 228h205v69H378z"/>
+ <path fill="#132f35" d="M0 340h600v20H0zm367-51h178v51H367z"/>
+ <path fill="#ffb85e" d="M368 287h178v6H368z"/>
+ <use href="#tree" x="34" y="345"/><use href="#tree" x="72" y="361"/><use href="#tree" x="313" y="352"/><use href="#tree" x="572" y="342"/>
+ <path stroke="#ffcb73" stroke-dasharray="26 18" stroke-width="4" d="M0 353h600"/>
+ </g>
+</svg>
