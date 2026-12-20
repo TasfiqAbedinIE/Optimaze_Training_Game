@@ -2,11 +2,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta charset="utf-8"><title>Optimizar - The Game</title>
 <link rel="stylesheet" href="/style.css">
-<header><strong>🏭 Optimizar - The Game</strong><span id="clock"></span><b id="xp"></b><button id="help" aria-haspopup="dialog">How to play</button><button id="account">Guest ▾</button></header>
-<aside id="mission" hidden aria-live="polite"><div><small></small><h2></h2></div><p></p><span>WASD / arrows to walk &middot; E at the door</span></aside>
+<header><strong>🏭 Optimizar - The Game</strong><span id="clock"></span><b id="xp"></b><button id="modules" hidden aria-haspopup="dialog">Module</button><button id="inventory" hidden aria-haspopup="dialog">Inventory</button><button id="fullscreen" aria-label="Enter full screen" title="Full screen">⛶</button><button id="help" aria-haspopup="dialog">How to play</button><button id="account">Account</button></header>
+<aside id="mission" hidden aria-live="polite"><div><small></small><h2></h2></div><p></p><span>WASD / arrows to walk &middot; E for guards, signs and doors</span></aside>
+<div id="checklist" hidden aria-live="polite"></div>
 <main>
 <section><div id="world"><canvas width="480" height="260" aria-label="Garment factory campus"></canvas><button hidden id="enter"></button></div></section>
-</main><fieldset disabled id="tools"><button>Notes</button><button hidden id="journal">Behavior</button><button>Calculator</button><button>Stopwatch</button></fieldset>
+</main><fieldset disabled id="tools"><button>Notes</button><button hidden id="journal">Attributes</button><button>Calculator</button><button>Stopwatch</button></fieldset>
 <dialog><button id="close" aria-label="Close">×</button><div id="body"></div></dialog>
 <script type="module" src="/game.js"></script>
-

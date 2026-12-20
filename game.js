@@ -1,25 +1,109 @@
+import {walkFrame,walkIssue} from './walks.js'
+import {responseForm} from './responses.js'
+import {inspectMachine} from './equipment.js'
+import {cameraSize,offset} from './camera.js'
 import {room,walkable} from './cutting.js'
-import {doors,draw,sites,clear,route} from './map.js'
+import * as base from './map.js'
+import {campus} from './buildings.js'
+import {campusCanvas} from './terrain.js'
+import {directions} from './directions.js'
+import {blockedReason,objectives,ruleAt,targetName} from './interactions.js'
 const $=s=>document.querySelector(s),dialog=$('dialog'),body=$('#body')
-import fallback from './gate.json'
-import hr from './hr.json'
-import {places,advance,available,countdown,gameClock} from './story.js'
+import {attributes,places as classic,available,countdown,gameClock,visibleEntities,destination,entityTypes} from './story.js'
 import {openEditor} from './editor.js'
-let task=fallback
+let task
 import {toolbox} from "./tools.js"
 let user,x=32,y=304,path=[],near=-1,keys=new Set(),busy=false,inside=false
-const labels=places.map((name,i)=>{
- let el=document.createElement('button')
- el.textContent=name;el.onclick=()=>{if(!mission())visit(i)};$('section').append(el);return el
-})
+let discovered=new Set(),guide=-1
+let markers=[],nearMarker=null,occupied=new Set()
 const canvas=$('canvas')
 const world=$('#world'),view=$('section'),enter=$('#enter')
-labels.forEach((el,i)=>{
- const [x,y,w,h,side]=sites[i]
- world.append(el)
- el.style.left=(x+w/2)/6+'%'
- el.style.top=(y+(side==='south'?(h-32)/2:h*.16))/3.6+'%'
+let {doors,sites,clear,route,guides}=base
+let places=classic,width=600,height=360,spawn=[32,304],labels=[],background=null,renderNeeded=true
+const campusKey=doc=>doc?.campus?doc.campus.id+'-'+doc.campus.revision:''
+// A module can start on a linked map without creating an interior trail.
+let parentMap=null,outside=false
+const mapStory=()=>outside?parentMap.story:task
+async function findParent(doc,ticket,previous){
+ const code=doc.startEvent?.after
+ if(!code||!doc.campus)return null
+ const story=previous?.code===code?previous:await storyRPC('play',{code},ticket)
+ const door=story.campus?.layout.buildings?.find(b=>b.portal?.id===doc.campus.id)
+ return door?{story,door}:null
+}
+function crossPortal(toParent){
+ outside=toParent
+ setCampus(mapStory().campus.layout)
+ const point=toParent?doors[places.indexOf(parentMap.door.id)]:spawn
+ switchRoom(false,false,point)
+ savePosition()
+}
+let activeLayout,staff=[],walkTime=0,animated=false
+function refreshActors(){
+ const people=visibleEntities(task,mission()?.id)
+ const permanent=activeLayout?.characters||[]
+ animated=false
+ const place=e=>{
+  if(!e.walk||walkIssue(e,clear))return e
+  animated=true
+  return {...walkFrame(e,walkTime),_source:e}
+ }
+ staff=permanent.map(place)
+ markers=inside||outside?[]:people.map(place)
+}
+function track(){
+ view.scrollLeft=-offset(x/width*world.clientWidth,view.clientWidth,world.clientWidth,-view.scrollLeft,activeLayout?.camera)
+ view.scrollTop=-offset(y/height*world.clientHeight,view.clientHeight,world.clientHeight,-view.scrollTop,activeLayout?.camera)
+}
+function resizeCamera(){
+ const [w,h]=cameraSize(view.clientWidth,view.clientHeight,width,height,activeLayout?.camera)
+ world.style.width=w+'px';world.style.height=h+'px'
+ track()
+}
+new ResizeObserver(resizeCamera).observe(view)
+const full=$('#fullscreen')
+full.hidden=!document.fullscreenEnabled
+full.onclick=async()=>{
+ try{
+  if(document.fullscreenElement)await document.exitFullscreen()
+  else await document.documentElement.requestFullscreen()
+ }catch{alert('Full screen is unavailable in this browser.')}
+}
+document.addEventListener('fullscreenchange',()=>{
+ full.title=document.fullscreenElement?'Exit full screen':'Enter full screen'
+ full.setAttribute('aria-label',full.title)
+ resizeCamera()
 })
+function setCampus(layout=task.campus?.layout){
+ activeLayout=layout
+ ;({doors,sites,clear,route,guides,places=classic,width=600,height=360,spawn=[32,304]}=layout?campus(layout):base)
+ canvas.width=width;canvas.height=height
+ resizeCamera()
+ background=layout?campusCanvas(layout,()=>{renderNeeded=true}):null
+ renderNeeded=true
+ for(const label of labels)label.remove()
+ labels=places.map((id,i)=>{
+  const el=document.createElement('button')
+  const [u,v,w,h,side]=sites[i]
+  el.hidden=true
+  el.textContent=targetName(mapStory(),id);el.onclick=()=>{if(!mission())visit(i)}
+  el.style.left=(u+w/2)*100/width+'%'
+  el.style.top=(v+(layout?h/2:side==='south'?(h-32)/2:h*.16))*100/height+'%'
+  if(layout){el.style.maxWidth=w*2+'px';el.style.overflow='hidden';el.style.textOverflow='ellipsis'}
+  world.append(el);return el
+ })
+}
+function drawCustom(){
+ const ctx=canvas.getContext('2d')
+ ctx.drawImage(background,0,0)
+ base.drawEntities(ctx,staff)
+ if(!inside)base.drawEntities(ctx,markers)
+ if(inside||parentMap&&!outside){
+  ctx.fillStyle='#15514d';ctx.fillRect(spawn[0]-16,spawn[1]-8,32,16)
+  ctx.fillStyle='#ffde80';ctx.font='bold 10px monospace';ctx.textAlign='center'
+  ctx.fillText('EXIT',spawn[0],spawn[1]+3)
+ }
+}
 import {arrival} from './arrival.js'
 import './arrival.css'
 const scene=document.createElement('div')
@@ -40,7 +124,7 @@ function conversation(){
  dialog.close()
  if(scene.hidden){
   scene.hidden=false
-  animation=arrival(scene.querySelector('canvas'))
+  animation=arrival(scene.querySelector('canvas'),base.wear(user.outfit))
   if(state.outcome)animation.finish()
   chat.hidden=true
   $('#skip').hidden=false
@@ -57,39 +141,208 @@ function conversation(){
 
 function go(a,b){
  keys.clear()
- path=route(x,y,a,b,inside?walkable:clear)
+ path=route(x,y,a,b,inside&&!background?walkable:clear)
  updateEntrance()
+}
+// Resolve only immutable maps included in the assigned story. Save door IDs, never client layouts.
+function resolveTrip(trail){
+ let layout=mapStory().campus?.layout,arrival
+ for(const id of trail){
+  const b=layout?.buildings?.find(item=>item.id===id)
+  if(!b)return
+  const p=b.portal
+  layout=p?mapStory().campus.destinations?.[p.id+':'+p.revision]:b.interior
+  if(!layout)return
+  arrival=p?.arrival||layout.spawn
+ }
+ return {layout,arrival}
+}
+function travel(trail,point,returnDoor){
+ const trip=resolveTrip(trail)
+ if(!trip)return false
+ setCampus(trip.layout)
+ if(trip.arrival)spawn=[trip.arrival.x*16,trip.arrival.y*16]
+ const at=returnDoor?doors[places.indexOf(returnDoor)]:point&&clear(...point)?point:spawn
+ switchRoom(trail.length?trail:false,false,at)
+ canvas.setAttribute('aria-label',trip.layout.name)
+ return true
 }
 function switchRoom(value,gate=false,point){
  inside=value
+ refreshActors()
  keys.clear();path=[]
- ;[x,y]=point??(inside?[300,280]:gate?[32,304]:[158,238])
- labels.forEach(el=>el.hidden=inside)
- near=-1;enter.hidden=true
- canvas.setAttribute('aria-label',inside?'Cutting floor':'Garment factory campus')
- view.scrollLeft=x/600*world.clientWidth-view.clientWidth/2
- view.scrollTop=y/360*world.clientHeight-view.clientHeight/2
+ ;[x,y]=point??(inside?[300,280]:gate?spawn:[158,238])
+ refreshLabels()
+ near=guide=-1;nearMarker=null;occupied.clear();enter.hidden=true
+ canvas.setAttribute('aria-label',inside?'Cutting floor':mapStory().campus?.layout.name||'Garment factory campus')
+ track()
  updateEntrance()
  rememberPosition()
 }
-function interact(){
- if(near<0||busy)return
+function refreshLabels(){
+ labels.forEach((el,i)=>el.hidden=inside||!discovered.has(places[i]))
+ $('#xp').textContent=user&&!inside&&(mission()||passed())?discovered.size+'/'+places.length+' found':''
+}
+function completeTarget(q,building){
+ keys.clear();path=[]
+ const reason=blockedReason(q,building,state)
+ if(reason)return feedback('Not ready yet',reason)
+ const final=q.target===building
+ return run(async()=>{
+  await change(final?'enter':'interact',{module:task.code,node:q.id,revision:task.revision,building,choice:q.choices[0].id})
+  if(final)return presentOutcome()
+  updateInventory()
+  const rule=ruleAt(q,building)
+  feedback(rule.label,rule.give?'In inventory · '+rule.give:'Objective complete.')
+ })
+}
+function feedback(title,text){
+ show('<h2></h2><p></p>')
+ $('#body h2').textContent=title
+ $('#body p').textContent=text
+ button('Back to campus',()=>dialog.close())
+}
+function canReplay(){
+ return passed()&&task.startEvent?.repeat&&task.revision===state.outcome.revision
+}
+function activate(e,replay=false){
+ keys.clear();path=[]
+ return run(async()=>{
+  await change(replay?'replay':'activate',{module:task.code,revision:task.revision,kind:e.type,target:e.id})
+  gate()
+ })
+}
+function explore(code,arrival){
+ keys.clear();path=[]
+ return run(async()=>{
+  await change('explore',{code})
+  if(arrival&&background&&clear(arrival.x*16,arrival.y*16))switchRoom(false,false,[arrival.x*16,arrival.y*16])
+  gate()
+ })
+}
+function showMarker(e){
+ if(!outside&&!inside&&state.pendingStart&&task.startEvent.target===e.id)return activate(e)
  const q=mission()
- if(!inside&&q&&places[near]===q.target){
-  const building=places[near]
-  keys.clear();path=[]
-  return run(async()=>{
-   await change('enter',{module:task.code,node:q.id,revision:task.revision,building,choice:q.choices[0].id})
-   presentOutcome()
-  })
+ const rule=ruleAt(q,e.id)
+ const linked=rule||q?.target===e.id
+ const finish=()=>completeTarget(q,e.id)
+ if(!e.message&&!e.topics?.length&&!rule&&linked)return finish()
+ show('<small></small><h2></h2><p></p>')
+ if(dialog.open)dialog.classList.add('talk')
+ $('#body small').textContent=e.role||entityTypes[e.type]
+ $('#body h2').textContent=e.name
+ $('#body p').textContent=e.message||rule?.label||(e.topics?.length?'What would you like to know?':'No tasks assigned.')
+ for(const topic of e.topics||[])button(topic.question,()=>run(async()=>{
+  await storyRPC('topic',{module:task.code,revision:task.revision,runId:state.runId??state.startedAt,entity:e.id,question:topic.question})
+  replyBubble(topic.question)
+  $('#body p').textContent=topic.reply
+ }))
+ if(state.completed?.includes(e.id))button('Completed · Back to campus',()=>dialog.close())
+ else if(linked)button(rule?.give?'Collect '+rule.give:'Continue',finish)
+ else button(inside?'Back to map':'Back to campus',()=>dialog.close())
+}
+function checkZones(){
+ if(outside||inside||busy||dialog.open||!markers.length||(!mission()&&!passed()&&!state.pendingStart))return
+ const here=markers.filter(e=>e.type==='zone'&&Math.abs(x-e.x)<=e.w/2&&Math.abs(y-e.y)<=e.h/2)
+ if(state.pendingStart){
+  const trigger=here.find(e=>e.id===task.startEvent.target)
+  if(trigger&&!occupied.has(trigger.id)){occupied.add(trigger.id);return activate(trigger)}
+ }
+ const entered=here.filter(e=>!occupied.has(e.id))
+ occupied=new Set(here.map(e=>e.id))
+ const zone=entered.find(e=>ruleAt(mission(),e.id)&&!state.completed?.includes(e.id))||entered.find(e=>e.id===mission()?.target)||entered.find(e=>e.message)
+ if(zone)showMarker(zone)
+}
+function interact(){
+ if(busy)return
+ const q=mission()
+ if(nearMarker)return showMarker(nearMarker)
+ if(guide>=0){
+  show('<small></small><h2></h2>')
+  $('#body small').textContent=guide?'CAMPUS DIRECTORY':'DIRECTIONS'
+  $('#body h2').textContent=guides[guide][2]
+  const custom=q&&destination(task,q)
+  const clue=custom&&!guide?['Look for '+custom.name+' in the '+(custom.y<120?'north':custom.y>240?'south':'middle')+' part of campus, '+(custom.x<200?'toward the left.':custom.x>400?'toward the right.':'near the center.')]:directions(guide,q?.target)
+  for(const line of clue){
+   const p=document.createElement('p')
+   p.textContent=line;body.append(p)
+  }
+  button('Back to campus',()=>dialog.close())
+  return
+ }
+ if(near<0)return
+ if(!inside&&parentMap){
+  if(!outside&&near===doors.length)return crossPortal(true)
+  if(outside&&activeLayout.buildings[near]?.portal?.id===task.campus.id)return crossPortal(false)
+ }
+ const portal=activeLayout?.buildings?.[near]?.portal
+ const entries=portal&&passed()?state.events?.filter(e=>e.map===portal.id):null
+ if(entries?.length===1)return explore(entries[0].code,portal.arrival)
+ if(entries?.length){
+  show('<h2>Choose a module</h2>')
+  for(const e of entries)button("Route "+(entries.indexOf(e)+1),()=>explore(e.code,portal.arrival))
+  return
+ }
+ if(inside&&background){
+  if(near<doors.length){
+   const b=activeLayout.buildings[near]
+   if(!travel([...inside,b.id]))feedback('Map unavailable','Reopen the game to reload the linked map.')
+   return
+  }
+  const id=inside.at(-1)
+  travel(inside.slice(0,-1),null,id)
+  if(!outside&&!inside&&q&&!state.completed?.includes(id)&&(id===q.target||ruleAt(q,id)))return completeTarget(q,id)
+  return
+ }
+ const building=mapStory().campus?.layout.buildings?.[near]
+ if(!inside&&(building?.portal||building?.interior)){
+  if(!travel([building.id]))feedback('Map unavailable','Reopen the game to reload the linked map.')
+  return
+ }
+ if(!outside&&!inside&&q&&(places[near]===q.target||ruleAt(q,places[near]))){
+  if(state.completed?.includes(places[near]))return feedback(places[near],'Objective already complete.')
+  return completeTarget(q,places[near])
  }
  if(!inside){
- if(near===0)return switchRoom(true)
- show("<h2>"+places[near]+"</h2><p>No tasks assigned.</p>")
+ if(!background&&near===0)return switchRoom(true)
+ show('<small>RECEPTION</small><h2></h2><p></p>')
+ $('#body h2').textContent=targetName(mapStory(),places[near])
+ $('#body p').textContent=q?'You’re looking for '+targetName(task,q.target)+(background?'.':'. Ask the guard for directions.'):'No tasks assigned.'
+ button('Back to campus',()=>dialog.close())
  }else switchRoom(false)
 }
 function updateEntrance(){
+ if(parentMap&&!inside&&!outside&&!path.length&&Math.hypot(x-spawn[0],y-spawn[1])<=15){
+  near=doors.length;guide=-1;nearMarker=null
+  enter.hidden=false
+  enter.textContent='Exit to '+parentMap.story.campus.layout.name+' [E]'
+  enter.style.left='clamp(100px, '+spawn[0]*100/width+'%, 100% - 100px)'
+  enter.style.top=Math.max(0,spawn[1]-34)*100/height+'%'
+  return
+ }
  if(inside){
+  if(background){
+   const exit=Math.hypot(x-spawn[0],y-spawn[1])<=15
+   near=path.length?-1:exit?doors.length:doors.findIndex(([a,b],i)=>{
+    const door=activeLayout.buildings[i]
+    return (door.portal||door.interior)&&Math.hypot(x-a,y-b)<=10
+   })
+   nearMarker=near<0&&!path.length?staff.find(e=>Math.hypot(x-e.x,y-e.y)<=18)||inspectMachine(activeLayout,x,y):null
+   if(nearMarker){
+    enter.hidden=false
+    enter.textContent=(nearMarker.type==='object'?'Inspect ':'Talk to ')+nearMarker.name+' [E]'
+    enter.style.left='clamp(100px, '+nearMarker.x*100/width+'%, 100% - 100px)'
+    enter.style.top=Math.max(6,nearMarker.y-42)*100/height+'%'
+    return
+   }
+   enter.hidden=near<0
+   if(near<0)return
+   enter.textContent=exit?(inside.length===1?'Exit to campus [E]':'Return [E]'):'Enter '+activeLayout.buildings[near].name+' [E]'
+   const [a,b]=exit?spawn:doors[near]
+   enter.style.left='clamp(76px, '+a*100/width+'%, 100% - 76px)'
+   enter.style.top=Math.max(0,b-34)*100/height+'%'
+   return
+  }
   near=!path.length&&Math.abs(x-300)<24&&y>=308?0:-1
   enter.hidden=near<0
   enter.textContent="Exit Cutting [E]"
@@ -97,31 +350,65 @@ function updateEntrance(){
   enter.style.top="80%"
   return
  }
- const i=path.length?-1:doors.findIndex(([a,b])=>Math.abs(x-a)<=12&&Math.abs(y-b)<=12)
- if(i===near)return
+ const i=path.length?-1:doors.findIndex(([a,b])=>background?Math.hypot(x-a,y-b)<=10:Math.abs(x-a)<=12&&Math.abs(y-b)<=12)
+ const nearby=[...markers,...staff]
+ const intended=!outside&&state.pendingStart&&nearby.find(e=>e.id===task.startEvent.target&&e.type!=='zone'&&Math.hypot(x-e.x,y-e.y)<=18)
+ const marker=path.length?null:intended|| (i>=0?null:nearby.find(e=>e.type!=='zone'&&Math.hypot(x-e.x,y-e.y)<=18)||inspectMachine(activeLayout,x,y)||null)
+ const g=i>=0||marker||path.length?-1:guides.findIndex(([a,b])=>Math.hypot(x-a,y-b)<=24)
+ if(i===near&&g===guide&&marker===nearMarker)return
+ nearMarker=marker
  near=i
- enter.hidden=i<0
+ guide=g
+ enter.hidden=i<0&&g<0&&!marker
+ if(marker){
+  enter.textContent=({npc:'Talk to ',sign:'Read ',object:'Inspect '})[marker.type]+marker.name+' [E]'
+  enter.style.left='clamp(100px, '+marker.x*100/width+'%, 100% - 100px)'
+  enter.style.top=Math.max(6,(marker.y-42)*100/height)+'%'
+  return
+ }
+ if(g>=0){
+  const [a,b]=guides[g]
+  enter.textContent=g?'Read sign [E]':'Ask guard [E]'
+  enter.style.left='max(80px, '+a/6+'%)'
+  enter.style.top=(b-40)/3.6+'%'
+  return
+ }
  if(i<0)return
- enter.textContent='Enter '+places[i]+' [E]'
- enter.style.left=doors[i][0]/6+'%'
- enter.style.top=(doors[i][1]-34)/3.6+'%'
+ if(!discovered.has(places[i])){
+  discovered.add(places[i])
+  refreshLabels()
+  if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+   labels[i].animate([{background:'#ffcf62',color:'#183934'},{background:'#223839',color:'#fff6d7'}],1600)
+  }
+  savePosition()
+ }
+ enter.textContent='Enter '+targetName(mapStory(),places[i])+' [E]'
+ enter.style.left='clamp(76px, '+doors[i][0]*100/width+'%, 100% - 76px)'
+ enter.style.top=Math.max(12,doors[i][1]-34)*100/height+'%'
 }
 enter.onclick=interact
+function replyBubble(text){
+ body.querySelector('.mine')?.remove()
+ if(text){
+  const bubble=add(body,'div',text)
+  bubble.className='mine'
+  body.querySelector('h2').before(bubble)
+ }
+}
 function show(html){
+ dialog.classList.remove('talk')
+ dialog.scrollTop=0
  leaveScene()
  keys.clear();path=[];dialog.classList.remove("locked");body.innerHTML=html
  if(!dialog.open)dialog.showModal()
 }
 $('#close').onclick=()=>{
- if(!busy)$('#auth')?guest():dialog.close()
+ if(user&&!busy&&!dialog.classList.contains('locked'))dialog.close()
 }
 dialog.oncancel=e=>{
- if(dialog.classList.contains("locked"))return e.preventDefault();if(busy||$('#auth')){
-  e.preventDefault()
-  if(!busy)guest()
- }
+ if(!user||busy||dialog.classList.contains('locked'))e.preventDefault()
 }
-$("#help").onclick=()=>show("<h2>How to play</h2><p>Walk with WASD or arrow keys. Click-to-walk is available outside missions. Press E at a door. Leave Cutting through the south exit.</p><p>Review your scores in Behavior. Any negative score ends the game.</p>")
+$("#help").onclick=()=>show("<h2>Explore the campus</h2><p>Walk with WASD or the arrow keys. Press E near the guard or a green sign to get directions. Up is north.</p><p>Approach a door to discover its building. Press E to enter. Return to the marked exit and press E to finish a building visit. Leave Cutting through the south exit. Outside missions you can click to walk.</p><p>Press E to talk or inspect. Finish required objectives before the final stop. Your items carry over until you restart.</p><p>Review your scores in Attributes. Any negative score ends the game.</p>")
 function visit(i){
  dialog.close()
  if(inside)switchRoom(false)
@@ -132,9 +419,9 @@ function visit(i){
 canvas.onclick=e=>{
  if(mission())return
  const rect=canvas.getBoundingClientRect()
- const a=(e.clientX-rect.left)*600/rect.width,b=(e.clientY-rect.top)*360/rect.height
+ const a=(e.clientX-rect.left)*width/rect.width,b=(e.clientY-rect.top)*height/rect.height
  if(inside){
- if(b>333&&Math.abs(a-300)<40)return go(300,326)
+ if(!background&&b>333&&Math.abs(a-300)<40)return go(300,326)
   return go(a,b)
  }
  const i=sites.findIndex(([u,v,w,h])=>a>=u&&a<=u+w&&b>=v&&b<=v+h)
@@ -142,11 +429,11 @@ canvas.onclick=e=>{
  else {path=route(x,y,a,b);updateEntrance()}
 }
 window.onkeydown=e=>{
- if(dialog.open||busy||(!passed()&&!mission()))return
+ if(!user||dialog.open||panel.open||busy||(!passed()&&!mission()&&!state.pendingStart))return
  const k=e.key.toLowerCase()
  if(k==='e'){
   if(e.repeat)return
-  if(near>=0)interact()
+  if(near>=0||guide>=0||nearMarker)interact()
   else if(passed())report(true)
  }else if(['w','a','s','d','arrowleft','arrowright','arrowdown','arrowup'].includes(k)){
   e.preventDefault();path=[];keys.add(k)
@@ -156,6 +443,7 @@ window.onkeyup=e=>keys.delete(e.key.toLowerCase())
 window.onblur=()=>keys.clear()
 let last=0,budget=0
 function frame(t){
+ if(!user)return requestAnimationFrame(frame)
  if(animation){
   if(animation.render(t)&&chat.hidden){
    chat.hidden=false
@@ -164,6 +452,13 @@ function frame(t){
   last=t
   return requestAnimationFrame(frame)
  }
+ if(animated&&!dialog.open&&!panel.open&&!busy&&!document.querySelector('#studio[open]')){
+  walkTime+=Math.min(80,t-last)
+  staff=staff.map(e=>e._source?{...walkFrame(e._source,walkTime),_source:e._source}:e)
+  markers=markers.map(e=>e._source?{...walkFrame(e._source,walkTime),_source:e._source}:e)
+  updateEntrance();renderNeeded=true
+ }
+ if(state.pendingStart&&!busy&&!dialog.open&&task.startEvent.kind==='zone'&&!occupied.size)checkZones()
  budget+=Math.min(12,(t-last)*.2)
  last=t
  const ox=x,oy=y
@@ -173,7 +468,7 @@ function frame(t){
   if(path.length){[x,y]=path.pop();continue}
   const dx=2*(held('d','arrowright')-held('a','arrowleft'))
   const dy=2*(held('s','arrowdown')-held('w','arrowup'))
-  const free=inside?walkable:clear
+  const free=inside&&!background?walkable:clear
   if(free(x+dx,y))x+=dx
   if(free(x,y+dy))y+=dy
  }
@@ -181,10 +476,12 @@ function frame(t){
  if(moving){
   rememberPosition()
   updateEntrance()
-  view.scrollLeft=x/600*world.clientWidth-view.clientWidth/2
-  view.scrollTop=y/360*world.clientHeight-view.clientHeight/2
+  checkZones()
+  track()
  }
- draw(x,y,-1,t,moving,inside?room:null);requestAnimationFrame(frame)
+ if(!background||moving||renderNeeded)base.draw(x,y,-1,t,moving,background?drawCustom:inside?room:null,markers)
+ renderNeeded=moving
+ requestAnimationFrame(frame)
 }
 const project=import.meta.env.VITE_SUPABASE_PROJECT_ID
 const apiKey=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
@@ -200,36 +497,39 @@ async function account(op,fields={},rpc="game_account"){
  const data=await response.json()
  if(data.expired && fields.ticket===sessionStorage.getItem(sessionKey)){
   sessionStorage.removeItem(sessionKey)
-  if(user){user=null;accountScreen()}
+  if(user){panel.close();user=null;accountScreen()}
  }
  if(data.error)throw new Error(data.error)
  return data
 }
 $('#account').onclick=()=>{
  if(busy)return
- if(!configured){
-  show('<h2>Guest engineer</h2><p>Progress saves in this browser.</p><button>Reset</button>')
-  $('#body button').onclick=resetMenu
-  return
- }
  if(user){
-  show('<h2>Account</h2><p></p><button>Sign out</button><button id="reset">Reset</button>')
+  show('<h2>Account</h2><p></p><button>Sign out</button><button id="reset">Restart game</button>')
   $('#reset').onclick=resetMenu
+  if(canReplay())button('Replay current module',replayMenu)
+  button('Change outfit',()=>chooseOutfit(false))
   editorButton()
   $('#body p').textContent=user.username+' · '+user.email
-  $('#body button').onclick=async()=>{
-   if(busy)return
-   busy=true
-   try{
-    await account('logout',{ticket:user.token})
-   }catch{alert('Signed out locally. The server session could not be revoked and will expire within 24 hours.')}
-   finally{busy=false;sessionStorage.removeItem(sessionKey);guest()}
-  }
+  $('#body button').onclick=()=>run(signOut)
   return
  }
  accountScreen()
 }
+async function signOut(){
+ try{await account('logout',{ticket:user.token})}
+ catch{alert('Signed out locally. The server session could not be revoked and will expire within 24 hours.')}
+ finally{sessionStorage.removeItem(sessionKey);accountScreen()}
+}
 function accountScreen(){
+ user=null;state={};task=null;positionKey=null
+ discovered.clear()
+ clearTimeout(positionTimer)
+ paint()
+ if(!configured){
+  show('<div class="entry"><div class="skyline"><h1>Optimizar <span>- The Game</span></h1></div><div id="auth"><h2>Sign-in unavailable</h2><p>Account access is required. Please contact the game administrator to configure Supabase.</p></div></div>')
+  return
+ }
  show(`<div class="entry">
  <div class="skyline">
   <h1>Optimizar <span>- The Game</span></h1>
@@ -252,8 +552,6 @@ function accountScreen(){
   <span>At least 8 characters.</span>
   <div role="status"></div>
   <button type="submit">Log in</button>
-  <button type="button" id="guest">Continue as guest</button>
-  <span>Guest progress stays separate on this device.</span>
  </form></div>`)
 
  const form=$('#auth'), {player,mail,pw}=form.elements
@@ -279,7 +577,6 @@ function accountScreen(){
  }
  modes[0].onclick=()=>switchMode(false)
  modes[1].onclick=()=>switchMode(true)
- $('#guest').onclick=guest
  form.onsubmit=async e=>{
   e.preventDefault()
   if(busy)return
@@ -298,11 +595,11 @@ function accountScreen(){
   finally{busy=false;form.inert=false}
  }
 }
-const guestKey='optimizar-D1M1'
 let state={}
 const waiting=()=>state.outcome?.readyAt>Date.now()
 const passed=()=>!waiting()&&state.outcome&&(state.outcome.status?state.outcome.status==='passed':!Object.values(state.outcome.scores).some(v=>v<0))
 async function storyRPC(action,payload={},ticket=user?.token){
+ if(!ticket)throw Error('Please sign in again.')
  const data=await account(undefined,{action,payload,ticket},'game_story')
  if(data.serverNow){
   data.runId=data.startedAt
@@ -312,47 +609,25 @@ async function storyRPC(action,payload={},ticket=user?.token){
  }
  return data
 }
-async function published(code){
- if(configured){
-  try{
-   const doc=await storyRPC('play',{code},null)
-   if(doc)return doc
-  }catch(e){if(!['D1M1','D1M2'].includes(code))throw e}
- }
- if(code==='D1M2')return hr
- if(code!=='D1M1')throw Error('Module unavailable.')
- return fallback
-}
 function editorButton(){
  if(!user||!state.editor)return
  button('Story editor',()=>run(async()=>{
   const {stories}=await storyRPC('editor')
-  openEditor(stories,async doc=>(await storyRPC('publish',doc)).stories,()=>run(async()=>{await change("load");start()}))
+  const maps=(action,payload)=>account(undefined,{ticket:user.token,action,payload},'game_maps')
+  openEditor(stories,async doc=>(await storyRPC('publish',doc)).stories,()=>run(async()=>{await change("load");start()}),maps,code=>storyRPC('responses',{code}))
  }))
 }
 const tools=toolbox(show,()=>state.notes,memo=>change('notes',{memo}))
 async function change(action,fields={}){
- if(user){
-  state=await storyRPC(action,fields)
-  task=state.story
- }else{
-  const saved=JSON.parse(localStorage.getItem(guestKey)||'{"notes":""}')
-  if(action==='reset')saved.outcome=null
-  if(action==='reset'||action==='load')task=await published(saved.outcome?.module||'D1M1')
-  if(!saved.startedAt||action==='reset')saved.startedAt=Date.now()
-  if(action==='answer'||action==='enter'){
-   if(saved.outcome&&(saved.outcome.node!==fields.node||saved.outcome.module!==task.code||saved.outcome.revision!==task.revision||saved.outcome.status!=='active'||saved.outcome.readyAt>Date.now()))throw Error('Progress changed. Please reload.')
-   saved.outcome=advance(task,saved.outcome,fields.choice,fields.building)
-  }
-  if(action==='continue'){
-   if(saved.outcome?.status!=='passed'||!saved.outcome.nextModule)throw Error('Module locked.')
-   task=await published(saved.outcome.nextModule)
-   saved.outcome=advance(task,saved.outcome)
-  }
-  if(action==='notes')saved.notes=fields.memo
-  localStorage.setItem(guestKey,JSON.stringify(saved))
-  state=saved
- }
+ const player=user
+ const saved=await storyRPC(action,fields)
+ if(!player||player!==user)throw Error('Please sign in again.')
+ const switching=campusKey(task)!==campusKey(saved.story)||task.code!==saved.story.code
+ if(switching)parentMap=await findParent(saved.story,player.token,task)
+ if(switching)savePosition()
+ state=saved
+ task=state.story
+ if(switching)restoreCampus()
 }
 const clock=$('#clock')
 function updateClock(){
@@ -362,34 +637,74 @@ function updateClock(){
 setInterval(updateClock,250)
 function mission(){
  const r=state.outcome
- if(r?.status==='active'&&!waiting()&&r.revision===task.revision)
+ if(!state.pendingStart&&r?.status==='active'&&!waiting()&&r.revision===task.revision)
   return task.nodes.find(n=>n.id===r.node&&n.type==='exploration')
 }
 // Keep walking coordinates local to this account and playthrough.
 let positionKey,positionTimer
-window.addEventListener('pagehide',()=>{
- if(positionKey)localStorage.setItem(positionKey,JSON.stringify({x,y,inside}))
-})
+function savePosition(){
+ clearTimeout(positionTimer)
+ if(positionKey)localStorage.setItem(positionKey,JSON.stringify({x,y,inside,outside,discovered:[...discovered]}))
+}
+window.addEventListener('pagehide',savePosition)
 function rememberPosition(){
  if(!positionKey)return
  clearTimeout(positionTimer)
- const key=positionKey,value=JSON.stringify({x,y,inside})
- positionTimer=setTimeout(()=>localStorage.setItem(key,value),150)
+ positionTimer=setTimeout(savePosition,150)
+}
+function updateInventory(){
+ const q=mission(),items=state.inventory||[],done=state.completed||[]
+ $('#inventory').hidden=!user||(!q&&!passed())
+ $('#inventory').textContent='Inventory · '+items.length
+ const list=$('#checklist')
+ list.replaceChildren();list.hidden=!q?.rules?.length
+ if(list.hidden)return
+ for(const r of [...objectives(q),ruleAt(q,q.target)||{label:targetName(task,q.target),target:q.target,required:true}]){
+  const row=document.createElement('span')
+  const complete=done.includes(r.target)
+  row.classList.toggle('done',complete)
+  row.textContent=(complete?'✓ ':r.target===q.target?'Finish · ':'○ ')+r.label+(r.required?'':' (optional)')+
+   (!complete&&r.need&&!items.includes(r.need)?' · Needs '+r.need:'')
+  list.append(row)
+ }
+}
+$('#inventory').onclick=()=>{
+ if(busy)return
+ show('<small>CURRENT RUN</small><h2>Inventory</h2>')
+ for(const item of state.inventory||[]){
+  const row=document.createElement('p')
+  row.className='inventoryItem';row.textContent=item;body.append(row)
+ }
+ if(!state.inventory?.length)body.append('No items collected yet.')
+ button('Back to campus',()=>dialog.close())
 }
 function paint(){
  const q=mission()
- $('#mission').hidden=!q
+ updateInventory()
+ renderNeeded=true
+ refreshActors()
+ occupied.clear()
+ if(user)updateEntrance()
+ refreshLabels()
+ $('#mission').hidden=!q&&!state.pendingStart
+ if(state.pendingStart){
+  $('#mission').hidden=!task.startEvent.hint
+  $('#mission small').textContent=task.code
+  $('#mission h2').textContent=task.title
+  $('#mission p').textContent=task.startEvent.hint
+ }
  labels.forEach(el=>el.disabled=!!q)
  if(q){
   $('#mission small').textContent=task.code+' / ACTIVE MISSION'
   $('#mission h2').textContent=q.speaker
   $('#mission p').textContent=q.text
  }
- $('#account').textContent=(user?.username||'Guest')+' ▾'
+ $('#account').textContent=user?user.username+' ▾':'Account'
  updateClock()
  tools.disabled=!passed()
  $('#journal').hidden=!passed()
- $('main').inert=!passed()&&!q
+ $('#modules').hidden=!user
+ $('main').inert=!passed()&&!q&&!state.pendingStart
 }
 async function run(fn){
  if(busy)return
@@ -405,39 +720,94 @@ function button(text,fn){
  ;(body.querySelector('footer')||body).append(b)
  return b
 }
+const panel=document.createElement('dialog')
+panel.id='playerPanel'
+panel.onclose=()=>{if(!panel.open)panel.remove()}
+function openPanel(title){
+ if(!panel.isConnected)document.body.append(panel)
+ keys.clear();path=[]
+ panel.innerHTML='<button class="dismiss" aria-label="Close">×</button><h2></h2>'
+ panel.querySelector('h2').textContent=title
+ panel.querySelector('button').onclick=()=>panel.close()
+ if(!panel.open)panel.showModal()
+}
+function add(parent,tag,label,click){
+ const item=document.createElement(tag)
+ item.textContent=label
+ if(click)item.onclick=click
+ parent.append(item)
+ return item
+}
+async function modules(){
+ openPanel('Modules played')
+ const loading=add(panel,'p','Loading your history…')
+ let list
+ try{
+  list=(await storyRPC('history')).played
+  if(!Array.isArray(list))throw Error('History unavailable.')
+ }catch(error){
+  if(loading.isConnected)loading.textContent=error.message
+  return
+ }
+ if(!loading.isConnected)return
+ loading.remove()
+ if(!list.length)add(panel,'p','Your first module will appear here when you start.')
+ for(const m of list){
+  const group=add(panel,'details','')
+  group.open=m.code===task.code
+  add(group,'summary',m.code+' · '+m.title)
+  const topics=add(group,'ol','')
+  for(const text of m.topics)add(topics,'li',text)
+  if(m.code===task.code&&passed()&&state.outcome.nextModule)
+   add(group,'button','Continue',()=>{panel.close();run(async()=>{await change('continue');gate()})})
+ }
+}
+function scores(){
+ openPanel('Attributes')
+ add(panel,'p','Each attribute starts at 50.')
+ const values=attributes.map(k=>state.outcome?.scores?.[k]??50)
+ const max=Math.max(100,...values)
+ attributes.forEach((name,i)=>{
+  const row=add(panel,'label',name)
+  add(row,'strong',values[i])
+  const bar=add(row,'meter','')
+  bar.max=max;bar.value=values[i]
+ })
+}
+function settings(){
+ openPanel('Account settings')
+ add(panel,'p',user.username+' · '+user.email)
+ add(panel,'button','Restart game',resetMenu).id='reset'
+ add(panel,'button','Sign out',()=>{panel.close();run(signOut)})
+}
 function lock(){
  dialog.classList.add('locked')
+ const nav=body.querySelector('footer')||add(body,'footer','')
+ add(nav,'button','Module',modules)
+ add(nav,'button','Attributes',scores)
+ add(nav,'button','Account settings',settings)
  editorButton()
- if(configured)button(user?'Sign out':'Log in',()=>run(async()=>{
-  if(user){
-   await account('logout',{ticket:user.token})
-   sessionStorage.removeItem(sessionKey)
-   user=null
-  }
-  accountScreen()
- }))
 }
 function presentOutcome(){
  if(waiting()||state.outcome.status==='active')gate()
  else report()
 }
 function gate(){
- if(mission()){
+ if(state.pendingStart||mission()){
   leaveScene();dialog.close();dialog.classList.remove('locked')
   paint();updateEntrance()
   return
  }
- const inline=task.code==='D1M1'
+ const r=state.outcome
+ const q=task.nodes.find(n=>n.id===(r?.node||task.start))
+ const inline=task.code==='D1M1'&&!q?.response&&(!task.startEvent||task.startEvent.kind==='auto')
  paint()
  if(inline)conversation()
  else show('<small></small><h2></h2><p></p>')
- const r=state.outcome
- const q=task.nodes.find(n=>n.id===(r?.node||task.start))
+ if(dialog.open)dialog.classList.add('talk')
  $('#body small').textContent=inline?'DAY 1 / MODULE 1  ·  '+task.location:task.code+' · '+task.title
  if(!q||r&&r.revision!==task.revision){
   $('#body p').textContent='The story changed. Restart to load the new version.'
-  const reset=button('Restart D1M1',restart)
-  if(inline)body.querySelector('.answers').append(reset)
   return lock()
  }
  if(r?.readyAt>Date.now()){
@@ -449,70 +819,124 @@ function gate(){
  }
  $('#body h2').textContent=inline?q.speaker:task.location+' · '+q.speaker
  $('#body p').textContent=q.text
+ if(q.response){
+  responseForm(body,q,answers=>run(async()=>{
+   await change('answer',{module:task.code,node:q.id,revision:task.revision,answers})
+   presentOutcome()
+  }))
+  return lock()
+ }
  q.choices.filter(c=>available(c,r?.scores)).forEach(c=>{
   const option=button(c.answer,()=>run(async()=>{
    await change('answer',{module:task.code,node:q.id,choice:c.id,revision:task.revision})
    if(inline)previous=c.answer
    presentOutcome()
+   if(dialog.open&&dialog.classList.contains('talk'))replyBubble(c.answer)
   }))
   if(inline)body.querySelector('.answers').append(option)
  })
  lock()
 }
-function report(status=false){
+function report(){
  paint()
  const ok=passed()
- const inline=!status&&task.code==="D1M1"&&!scene.hidden
+ const inline=task.code==="D1M1"&&!scene.hidden
  if(inline){
   conversation()
   body.querySelector('article h2').textContent=state.outcome.speaker||'Guard'
   body.querySelector('article p').textContent=state.outcome.reply
   body.querySelector('.answers').innerHTML='<h2>'+(ok?'Module complete':'Game over · You’re fired')+'</h2>'
- }else show('<small>D1M1 · BEHAVIOR</small><h2>'+(ok?'Module complete':'Game over · You’re fired')+'</h2><p></p><dl></dl>')
- $('#body small').textContent=status?'BEHAVIOR':task.code+' · '+task.location
+ }else show('<small></small><h2>'+(ok?'Module complete':'Game over · You’re fired')+'</h2><p></p><dl></dl>')
+ $('#body small').textContent=task.code+' · '+task.location
+ if(!inline)dialog.classList.add('talk')
  if(!inline)$('#body p').textContent=(state.outcome.speaker||'Guard')+' — '+state.outcome.reply
- if(ok&&state.outcome.nextModule)button('Continue to '+state.outcome.nextModule,()=>run(async()=>{
+ if(ok)for(const event of state.events||[]){
+  if(event.code!==state.outcome.nextModule)button('Explore route '+(state.events.indexOf(event)+1),()=>explore(event.code))
+ }
+ if(ok&&state.outcome.nextModule)button('Continue',()=>run(async()=>{
   await change('continue')
   gate()
  }))
- if(status)for(const [name,value] of Object.entries(state.outcome.scores)){
-  const row=document.createElement('div')
-  row.textContent=name+'  '+(value>0?'+':'')+value
-  if(value<0)row.style.color='#ad3021'
-  $('#body dl').append(row)
- }
- button(ok?'Explore campus':'Restart D1M1',ok?()=>{leaveScene();dialog.close()}:restart)
+ if(ok)button('Explore campus',()=>{leaveScene();dialog.close()})
  if(inline)body.querySelector('.answers').append(...body.querySelectorAll('footer button'))
- if(!ok)lock();else button('Restart D1M1',resetMenu)
+ if(!ok)lock()
 }
-function restart(){return run(async()=>{await change('reset');start()})}
+function replayMenu(){
+ openPanel('Replay '+task.title+'?')
+ add(panel,'p','Scores and inventory return to their values at module entry. Submitted answers are kept.')
+ add(panel,'button','Replay',()=>{panel.close();activate({type:task.startEvent.kind,id:task.startEvent.target},true)})
+}
 function resetMenu(){
- show('<h2>Restart D1M1?</h2><p>All modules and scores will restart. Your notes will be kept.</p>')
- button('Restart',restart)
+ openPanel('Restart game?')
+ add(panel,'p','All modules, scores, objectives and inventory will reset. Your notes will be kept.')
+ add(panel,'button','Restart',()=>{panel.close();run(async()=>{await change('reset');start()})})
+}
+function restoreCampus(){
+ outside=false
+ setCampus()
+ positionKey='optimizar-position-'+user.email+'-'+(state.runId||state.startedAt)+(background?'-'+campusKey(task):'')
+ const p=JSON.parse(localStorage.getItem(positionKey)||'null')
+ if(parentMap&&p?.outside){
+  outside=true
+  setCampus(parentMap.story.campus.layout)
+ }
+ discovered=new Set(places.filter(name=>p?.discovered?.includes(name)||name===state.checkpoint))
+ if(!background&&p?.inside)discovered.add('Cutting')
+ const trail=typeof p?.inside==='string'?[p.inside]:p?.inside
+ if(background&&Array.isArray(trail)&&trail.length&&trail.length<=25&&Number.isInteger(p.x)&&Number.isInteger(p.y)&&travel(trail,[p.x,p.y]))return
+ if(p&&!(p.inside&&background)&&Number.isInteger(p.x)&&Number.isInteger(p.y)&&(p.inside&&!background?walkable:clear)(p.x,p.y))
+  switchRoom(!!p.inside,false,[p.x,p.y])
+ else {
+  const marker=task.entities?.find(e=>e.id===state.checkpoint)
+  switchRoom(false,true,marker?[marker.x,marker.y]:doors[places.indexOf(state.checkpoint)])
+ }
 }
 function start(){
  leaveScene()
  tools.reset()
- positionKey='optimizar-position-'+(user?.email||'guest')+'-'+(state.runId||state.startedAt)
- const p=JSON.parse(localStorage.getItem(positionKey)||'null')
- if(p&&Number.isInteger(p.x)&&Number.isInteger(p.y)&&(p.inside?walkable:clear)(p.x,p.y))
-  switchRoom(!!p.inside,false,[p.x,p.y])
- else switchRoom(false,true,doors[places.indexOf(state.checkpoint)])
+ restoreCampus()
  paint()
  if(!state.outcome||waiting()||state.outcome.status==='active')gate()
  else if(!passed())report()
  else dialog.close()
 }
-async function guest(){user=null;await change('load');start()}
+function chooseOutfit(first){
+ show('<small>EMPLOYEE UNIFORM</small><h2>Choose your outfit</h2><p>Select the color you’ll wear on the factory floor.</p><div class="uniforms"></div>')
+ if(first)dialog.classList.add('locked')
+ let selection=user.outfit||'Blue'
+ const group=$('.uniforms')
+ for(const name of Object.keys(base.uniforms)){
+  const b=document.createElement('button'),icon=document.createElement('canvas')
+  icon.width=10;icon.height=15;base.portrait(icon,name)
+  b.append(icon,name);group.append(b)
+  b.setAttribute('aria-pressed',name===selection)
+  b.onclick=()=>{
+   selection=name
+   for(const option of group.children)option.setAttribute('aria-pressed',option===b)
+  }
+ }
+ button(first?'Start game':'Save outfit',()=>run(async()=>{
+  await storyRPC('outfit',{color:selection})
+  user.outfit=selection;base.wear(selection);renderNeeded=true
+  dialog.classList.remove('locked');dialog.close()
+  if(first)start()
+ }))
+ if(first)button('Sign out',()=>run(signOut))
+}
 async function loadUser(data){
  const saved=await storyRPC('load',{},data.token)
+ parentMap=await findParent(saved.story,data.token)
  task=saved.story
  sessionStorage.setItem(sessionKey,data.token)
  user=data
  state=saved
+ user.outfit=saved.outfit
+ base.wear(saved.outfit)
+ if(saved.outfit===null)return chooseOutfit(true)
  start()
 }
-$('#journal').onclick=()=>report(true)
+$('#journal').onclick=scores
+$('#modules').onclick=modules
 paint()
 requestAnimationFrame(frame)
 $('header').inert=true
@@ -522,5 +946,5 @@ if(configured){
   try{await loadUser({...await account('restore',{ticket}),token:ticket})}
   catch(err){accountScreen();$('#auth [role=status]').textContent=err.message}
  }else accountScreen()
-}else await guest()
+}else accountScreen()
 $('header').inert=false

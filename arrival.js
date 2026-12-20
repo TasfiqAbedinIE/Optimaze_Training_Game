@@ -1,5 +1,5 @@
 const ink='#172f40',glass='#38728a',cream='#fff0c7',gold='#ffbf42'
-export function arrival(canvas){
+export function arrival(canvas,shirt=gold){
  const c=canvas.getContext('2d')
  const box=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(Math.round(x),Math.round(y),w,h)}
  function label(s,x,y,size,color=cream){
@@ -130,7 +130,7 @@ export function arrival(canvas){
    const p=progress(2.25+i*.43,1.8)
    if(!p)continue
    const x=250+p*[32,112,10,70][i],y=190-p*[27,24,14,10][i]
-   person(x,y,['#ce5342','#238982','#8865ad',gold][i],step(p))
+   person(x,y,['#ce5342','#238982','#8865ad',shirt][i],step(p))
    if(i===3){label('YOU',x,y-39,9,ink);box(x-2,y-37,5,3,gold)}
   }
   for(const dir of [1,-1]){
@@ -145,4 +145,3 @@ export function arrival(canvas){
  }
  return {render,finish(){skip=true}}
 }
-

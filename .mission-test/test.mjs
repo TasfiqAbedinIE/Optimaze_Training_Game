@@ -4,12 +4,23 @@ import assert from 'node:assert/strict'
 const db=new PGlite()
 try{
 await db.exec("create role anon; create role authenticated; create schema extensions; create function extensions.digest(text,text) returns bytea language sql as 'select sha256(convert_to($1,''UTF8''))'")
-for(const f of ['schema','gameplay','questions','branching','timing','clock','missions']){
+for(const f of ['schema','gameplay','questions','branching','timing','clock','missions','accounts-only','map-editor','interactions','map-builder','buildings','interiors','portals','camera-characters','map-version-deletion','equipment','responses','start-events','attributes','player-history']){
  console.log(f)
  await db.exec(fs.readFileSync(f+'.sql','utf8'))
 }
 await db.exec("insert into game_private.users(email,username,password_hash) values('test','user','test'); insert into game_private.sessions(token_hash,player) select extensions.digest('t','sha256'),id from game_private.users")
 const call=async(a,p={})=>(await db.query("select public.game_story($1,'t',$2) as r",[a,JSON.stringify(p)])).rows[0].r
+await db.exec('set role anon')
+assert.equal((await call('load')).editor,false)
+assert.equal((await call('load')).outfit,null)
+assert.ok((await call('outfit',{color:'Black'})).error)
+assert.equal((await call('outfit',{color:'Teal'})).outfit,'Teal')
+assert.equal((await call('load')).outfit,'Teal')
+assert.ok((await call('responses')).error)
+assert.equal((await call('publish',{})).error,'Editor access denied.')
+assert.deepEqual((await call('load')).inventory,[])
+await assert.rejects(db.query("select game_private.map_story('t','load','{}')"))
+await db.exec('reset role')
 const doc=await call('play')
 await db.query('select game_private.publish_story($1)',[JSON.stringify(doc)])
 let r=await call('load')
@@ -22,9 +33,190 @@ await assert.rejects(call('continue'))
 await assert.rejects(answer('a1','enter','Store'))
 r=await answer('a1','enter','HR')
 assert.equal(r.outcome.status,'passed')
+const draft=await call('play',{code:'D1M1'})
+const node=draft.nodes.find(n=>n.target==='HR'&&n.id===draft.nodes.find(n=>n.id==='welcome').choices[0].next)
+node.rules=[
+ {target:'Store',label:'Collect pass',required:true,need:'',give:'Pass',blocked:''},
+ {target:'Sewing',label:'Optional tour',required:false,need:'Pass',give:'',blocked:'Get a pass'},
+ {target:'HR',label:'Register',required:true,need:'Pass',give:'ID',blocked:''}
+]
+const invalid=structuredClone(draft)
+invalid.nodes.find(n=>n.id===node.id).rules[0].need='ID'
+await assert.rejects(db.query('select game_private.publish_story($1)',[JSON.stringify(invalid)]))
+await db.query('select game_private.publish_story($1)',[JSON.stringify(draft)])
+await db.exec('set role anon')
+r=await call('reset')
+r=await answer();r=await answer();r=await answer()
+assert.match((await answer('a1','enter','HR')).error,/required/)
+assert.equal((await answer('a1','interact','Sewing')).error,'Get a pass')
+await assert.rejects(answer('a1','interact','HR'))
+await assert.rejects(answer('a1','interact','Printing'))
+for(let i=0;i<2;i++)await answer('a1','interact','Store')
+r=await call('load')
+assert.deepEqual(r.inventory,['Pass'])
+assert.deepEqual(r.completed,['Store'])
+r=await answer('a1','enter','HR')
+assert.deepEqual(r.inventory,['Pass','ID'])
+assert.deepEqual(r.completed,[])
 r=await call('continue')
+assert.deepEqual(r.inventory,['Pass','ID'])
 assert.equal(r.story.code,'D1M2')
 assert.equal(r.checkpoint,'HR')
+await db.exec('reset role')
+const layout=await call('play',{code:'D1M1'})
+const mission=layout.nodes.find(n=>n.type==='exploration'&&n.id===doc.nodes.find(n=>n.id==='welcome').choices[0].next)
+mission.rules=[]
+const publish=doc=>db.query('select game_private.publish_story($1)',[JSON.stringify(doc)])
+mission.target='map_guide'
+await assert.rejects(publish(layout))
+layout.entities=[{id:mission.target,name:'Supervisor',type:'npc',x:118,y:304,message:'Welcome',scope:mission.id}]
+await assert.rejects(publish({...layout,entities:[...layout.entities,...layout.entities]}))
+await publish(layout)
+assert.deepEqual((await call('play')).entities,layout.entities)
+r=await call('reset')
+assert.deepEqual(r.inventory,[])
+r=await answer();r=await answer();r=await answer()
+await assert.rejects(answer('a1','enter','HR'))
+r=await answer('a1','enter','map_guide')
+assert.equal(r.outcome.status,'passed')
+const maps=async(action,payload={})=>(await db.query("select public.game_maps($1,'t',$2) result",[action,JSON.stringify(payload)])).rows[0].result
+assert.ok((await maps('list')).error)
+await db.exec("update game_private.users set email='tasfiq.ipe.aust@gmail.com' where email='test'; insert into game_private.story_owner select id from game_private.users; set role anon")
+assert.deepEqual((await maps('list')).maps,[])
+const terrain={format:1,name:'Workshop',width:8,height:8,meters:0.5,tiles:'g'.repeat(64),assets:[],props:[{type:'tree',x:2.25,y:3}]}
+await assert.rejects(maps('save',{layout:{...terrain,tiles:'x'.repeat(64)}}))
+await assert.rejects(maps('save',{layout:{...terrain,props:[{type:'unknown',x:0,y:1}]}}))
+await assert.rejects(db.query('select * from game_private.maps'))
+await assert.rejects(maps('save',{layout:{...terrain,camera:{mode:'fixed',zoom:900,follow:'center'}}}))
+await assert.rejects(maps('save',{layout:{...terrain,characters:[{type:'npc',role:'Admin'}]}}))
+const {id}=await maps('save',{layout:terrain})
+assert.equal((await maps('open',{id})).layout.meters,0.5)
+assert.equal((await maps('publish',{id,revision:1})).published,1)
+assert.equal((await maps('save',{id,revision:1,layout:{...terrain,name:'New'}})).revision,2)
+assert.ok((await maps('save',{id,revision:1,layout:terrain})).error)
+assert.deepEqual((await maps('version',{id,version:1})).layout,terrain)
+assert.equal((await maps('open',{id})).layout.name,'New')
+assert.equal((await maps('publish',{id,revision:2})).versions.length,2)
+const office={id:'map_office',name:'HR',kind:'Office',x:2,y:2,w:3,h:3,roof:'#124456',wall:'#577534',side:'south'}
+const officeMap={...terrain,buildings:[office],spawn:{x:1,y:7}}
+for(const bad of [
+ {...officeMap,tiles:'w'.repeat(64)},
+ ...[terrain,officeMap,{...terrain,spawn:{x:1,y:1},tiles:'X'.repeat(64)}].map(interior=>({...officeMap,buildings:[{...office,interior}]})),
+ {...officeMap,spawn:{x:3,y:3}},
+ {...officeMap,buildings:[{...office,side:'inside'}]},
+ {...officeMap,buildings:[{...office,x:8}]},
+ {...officeMap,buildings:[office,{...office,id:'map_duplicate',name:'Storage'}]}
+])await assert.rejects(maps('save',{layout:bad}))
+const machine={id:'eq_1',code:'A01',machine:'lock',turn:0,x:1,y:1,w:2,h:1,status:'Running',line:'1',operation:'Hem',staff:1,cycle:14.5,notes:'',model:''}
+for(const bad of [{x:7},{y:7,x:0},{machine:'unknown'},{cycle:-1},{staff:1.5},{turn:4},{code:''}])
+ await assert.rejects(maps('save',{layout:{...terrain,machines:[{...machine,...bad}]}}))
+for(const bad of [{x:3},{code:'A02'}])await assert.rejects(maps('save',{layout:{...terrain,machines:[machine,{...machine,id:'eq_2',...bad}]}}))
+await assert.rejects(maps('save',{layout:{...officeMap,machines:[{...machine,x:3,y:5}]}}))
+const shop=await maps('save',{layout:{...terrain,machines:[machine]}})
+await maps('publish',{id:shop.id,revision:1})
+assert.deepEqual((await maps('version',{id:shop.id,version:1})).layout.machines,[machine])
+const portal={id,revision:1,arrival:{x:2.5,y:2.5}}
+const linked=p=>({...officeMap,buildings:[{...office,portal:p}]})
+for(const bad of [{...portal,revision:99},{...portal,arrival:{x:-1,y:2}},null])
+ await assert.rejects(maps('save',{layout:linked(bad)}))
+const dest=await maps('save',{layout:linked(portal)})
+const remove=(id,revision,version)=>maps('delete_version',{id,revision,version})
+assert.match((await remove(id,2,1)).error,/draft/)
+await maps('publish',{id:dest.id,revision:1})
+await maps('save',{id:dest.id,revision:1,layout:terrain})
+assert.match((await remove(id,2,1)).error,/portal/)
+assert.match((await remove(id,2,2)).error,/older/)
+await maps('save',{id,revision:2,layout:terrain})
+await maps('publish',{id,revision:3})
+assert.match((await remove(id,2,2)).error,/another tab/)
+assert.deepEqual((await remove(id,3,2)).versions,[3,1])
+assert.ok((await maps('version',{id,version:2})).error)
+assert.deepEqual((await maps('open',{id})).layout,terrain)
+await assert.rejects(maps('save',{layout:linked({...portal,id:dest.id})}))
+const connected=linked({...portal,id:dest.id,arrival:{x:1,y:7}})
+const campus=await maps('save',{layout:connected})
+const custom=await call('play',{code:'D1M1'})
+custom.campus={id:campus.id,revision:1}
+const missions=custom.nodes.filter(n=>n.type==='exploration')
+for(const m of missions)m.target=office.id
+custom.entities=[]
+missions[0].rules=[{target:office.id,label:'Visit HR',required:true,need:'',give:'ID',blocked:''}]
+await assert.rejects(call('publish',custom))
+await maps('publish',{id:campus.id,revision:1})
+await assert.rejects(call('publish',{...custom,entities:[{id:'map_box',type:'object',x:50,y:50,name:'Box',scope:'',message:''}]}))
+await assert.rejects(call('publish',{...custom,campus:null}))
+await call('publish',custom)
+await maps('save',{id:campus.id,revision:1,layout:terrain})
+await maps('publish',{id:campus.id,revision:2})
+assert.match((await remove(campus.id,2,1)).error,/D1M1/)
+const assigned=(await call('play')).campus
+assert.deepEqual(assigned.layout,connected)
+assert.deepEqual(assigned.destinations[id+':1'],terrain)
+assert.deepEqual(assigned.destinations[dest.id+':1'],linked(portal))
+const quizDoc=(await call('editor')).stories.find(s=>s.code==='D1M1')
+const choice=(next,i=1)=>({id:'a'+i,answer:'Next',effects:{Respect:0,Communication:0,Integrity:0,Patience:0,Responsibility:0},conditions:{},delaySeconds:0,next})
+const field=(format,options=[])=>({format,options,label:format,required:true})
+const make=(id,kind,fields,key,next)=>({id,speaker:'Training',text:id,type:key?'question':'dialogue',response:{kind,fields,key},choices:key?[choice(next),choice('wrong',2)]:[choice(next)]})
+quizDoc.start='survey'
+quizDoc.entities=[]
+quizDoc.nodes=[make('survey','form',[field('date'),field('number'),field('select',['A','B'])],'','explain'),make('explain','written',[field('paragraph')],'HR','quiz'),make('quiz','quiz',[field('radio',['Yes','No'])],'Yes','done'),...['wrong','done'].map(id=>({id,type:'complete',text:id,speaker:'Training',choices:[]}))]
+const published=await call('publish',quizDoc)
+assert.equal(published.stories.find(s=>s.code==='D1M1').nodes[2].response.key,'Yes')
+const current=await call('reset')
+assert.equal(current.story.nodes[2].response.key,undefined)
+const submit=(node,answers)=>call('answer',{module:'D1M1',revision:current.story.revision,node,answers,choice:'a1'})
+for(const bad of [undefined,[],['2025-02-30','3','B'],['2025-01-01','abc','B'],['2025-01-01','2','C']])assert.ok((await submit('survey',bad)).error)
+assert.equal((await submit('survey',['2025-01-01','3','B'])).outcome.node,'explain')
+assert.ok((await submit('explain',[' '])).error)
+assert.equal((await submit('explain',[' hr '])).outcome.node,'quiz')
+assert.ok((await submit('quiz',['Other'])).error)
+assert.equal((await submit('quiz',['No'])).outcome.node,'wrong')
+const submissions=await call('responses',{code:'D1M1'})
+assert.deepEqual(submissions.rows.map(s=>s.correct),[false,true,null])
+await assert.rejects(db.query('select * from game_private.submissions'))
+await assert.rejects(db.query("select game_private.story_before_responses('t','load','{}')"))
+const training=(await call('editor')).stories.find(s=>s.code==='D1M1')
+const teacher={id:'map_staff',name:'Ms. Farzana',type:'npc',x:32,y:32,scope:'',message:'',walk:{speed:16,pause:1,mode:'back',points:[{x:88,y:32}]}}
+training.campus={id,revision:3}
+teacher.topics=[{question:'Where?',reply:'Here'}]
+training.entities=[teacher]
+training.nodes=[{id:'start',speaker:'HR',text:'Sign here',type:'dialogue',choices:[choice('done')]},training.nodes.at(-1)]
+training.start='start'
+training.nodes[0].choices[0].effects.Respect=1
+training.startEvent={kind:'npc',target:'map_staff',repeat:true}
+await assert.rejects(call('publish',{...training,startEvent:{kind:'npc',target:'missing'}}))
+await assert.rejects(call('publish',{...training,entities:[{...teacher,walk:{...teacher.walk,points:[{x:9999,y:0}]}}]}))
+await call('publish',training)
+const pending=await call('reset')
+assert.equal(pending.pendingStart,true)
+assert.deepEqual((await call('history')).played,[])
+const req={module:'D1M1',node:'start',choice:'a1',revision:pending.story.revision,kind:'npc',target:teacher.id}
+assert.ok((await call('answer',req)).error)
+assert.ok((await call('activate',{...req,target:'fake'})).error)
+assert.equal((await call('activate',req)).pendingStart,false)
+assert.equal((await call('load')).pendingStart,false)
+const topic={module:'D1M1',revision:req.revision,entity:teacher.id,question:'Where?',runId:pending.startedAt}
+assert.ok((await call('topic',{...topic,question:'fake'})).error)
+assert.ok((await call('topic',topic)).saved)
+assert.deepEqual((await call('history')).played[0].topics,['Sign here','Where?'])
+await assert.rejects(db.query('select * from game_private.played_topics'))
+await db.exec("reset role; insert into game_private.sessions(token_hash,player) select extensions.digest('second','sha256'),player from game_private.sessions where token_hash=extensions.digest('t','sha256'); insert into game_private.users(email,username,password_hash) values('other','other','test'); insert into game_private.sessions(token_hash,player) select extensions.digest('other','sha256'),id from game_private.users where email='other'; set role anon")
+const historyFor=async token=>(await db.query("select public.game_story('history',$1,'{}') as h",[token])).rows[0].h
+assert.deepEqual(await historyFor('second'),await call('history'))
+assert.deepEqual((await historyFor('other')).played,[])
+assert.ok((await historyFor('invalid')).expired)
+assert.equal((await call('answer',req)).outcome.scores.Respect,51)
+assert.equal((await call('replay',req)).outcome,null)
+assert.equal((await call('answer',req)).outcome.scores.Respect,51)
+await assert.rejects(db.query("select game_private.story_before_events('t','load','{}')"))
+for(const kind of ['zone','object','map']){
+ training.revision++
+ training.startEvent={kind,target:kind==='map'?'':teacher.id}
+ training.entities=kind==='map'?[]:[{...teacher,topics:undefined,walk:undefined,type:kind,w:24,h:24}]
+ await call('publish',training)
+ assert.equal((await call('reset')).pendingStart,kind!=='map')
+}
+await db.exec('reset role')
 console.log('passed')
 }catch(e){console.error(e.message,e.where,e.detail);process.exitCode=1}
 await db.close()

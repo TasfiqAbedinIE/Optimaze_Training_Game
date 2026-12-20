@@ -1,20 +1,25 @@
 export const places=['Cutting','Sewing','Printing','Embroidery','Store','HR','IE Office']
-export const attributes=['Respect','Communication','Integrity','Patience','Responsibility']
-export const blankScores=()=>Object.fromEntries(attributes.map(k=>[k,0]))
-export const available=(choice,scores)=>Object.entries(choice.conditions).every(([k,min])=>(scores?.[k]??0)>=min)
+export const buildingList=story=>story.campus?(story.campus.layout.buildings||[]):places.map(name=>({id:name,name}))
+export const hasBuilding=(story,id)=>buildingList(story).some(b=>b.id===id)
+export const entityTypes={npc:'Character',object:'Object',sign:'Sign',zone:'Trigger zone'}
+export const visibleEntities=(story,node)=> (story?.entities||[]).filter(e=>!e.scope||e.scope===node)
+export const destination=(story,node)=>visibleEntities(story,node.id).find(e=>e.id===node.target)
+export const attributes=['Respect','Communication','Integrity','Patience','Responsibility','Intelligence','Creativity']
+export const blankScores=(base=50)=>Object.fromEntries(attributes.map(k=>[k,base]))
+export const available=(choice,scores)=>Object.entries(choice.conditions).every(([k,min])=>(scores?.[k]??50)>=min)
 export function advance(story,previous,choiceId,building){
  const scores={...blankScores(),...previous?.scores}
  let node=story.nodes.find(n=>n.id===(choiceId?previous?.node||story.start:story.start))
  let failed=false,delay=0
  const seen=new Set()
  while(choiceId||node.type==='condition'){
-  if(node.type==='exploration'&&(!places.includes(building)||node.target!==building))throw Error('Enter the mission building first.')
+  if(node.type==='exploration'&&(node.target!==building||!hasBuilding(story,building)&&!destination(story,node)))throw Error('Reach the mission target first.')
   if(seen.has(node.id))throw Error('Loop in dialogue')
   seen.add(node.id)
   const c=node.choices.find(c=>(node.type==='condition'||c.id===choiceId)&&available(c,scores))
   if(!c)throw Error('Choice unavailable. Reload to continue.')
   delay+=c.delaySeconds??0
-  for(const k of attributes)scores[k]+=c.effects[k]
+  for(const k of attributes)scores[k]+=c.effects[k]??0
   failed=Object.values(scores).some(v=>v<0)
   node=story.nodes.find(n=>n.id===c.next)
   choiceId=null
@@ -23,7 +28,7 @@ export function advance(story,previous,choiceId,building){
  const status=failed||node.type==='game_over'?'failed':node.type==='complete'?'passed':'active'
  return {module:story.code,revision:story.revision,node:node.id,scores,status,speaker:node.speaker,nextModule:node.nextModule,
   readyAt:delay?Date.now()+delay*1000:null,
-  reply:failed&&node.type!=='game_over'?'A behavior score fell below zero. Your employment ends here.':node.text}
+  reply:failed&&node.type!=='game_over'?'An attribute score fell below zero. Your employment ends here.':node.text}
 }
 
 const realSecondsPerGameMinute=5

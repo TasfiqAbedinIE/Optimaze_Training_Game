@@ -32,6 +32,21 @@
 #studio summary{cursor:pointer;font-weight:600;color:#216d60;margin:10px 0}
 #studio footer{padding:10px 16px;background:#203e38;color:#ffdc87}
 #studio .trial button{margin:5px}
+#studio .rules{display:grid;gap:10px}
+#studio .rules p{font-size:13px;margin:0}
+#studio .rules .option{border-left:4px solid #26816d}
+#studio .mapStudio{width:min(1320px,96vw);max-width:96vw;max-height:92dvh;background:#f6f6ed;padding:16px}
+#studio .mapGrid{display:grid;grid-template-columns:minmax(0,1fr) 285px;gap:18px;margin:12px 0}
+#studio .mapStage canvas{height:auto;aspect-ratio:5/3;touch-action:none;cursor:crosshair;outline:2px solid #24443c}
+#studio .mapStage p{margin:8px 0;color:#35534a;font-size:14px}
+#studio .palette{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+#studio .mapSide{display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}
+#studio .layers,#studio .props{display:grid;gap:6px}
+#studio .layers{max-height:138px;overflow:auto}
+#studio .layers button{text-align:left;overflow-wrap:anywhere}
+#studio .mapStudio [aria-pressed=true]{background:#174d43;color:white}
+#studio .mapStudio span{font-size:13px}
+@media(max-width:850px){#studio .mapGrid{grid-template-columns:1fr}}
 @media(max-width:760px){
  #studio .work{grid-template-columns:100%;grid-template-rows:35% 65%}
  #studio .metadata{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:6px}
@@ -39,3 +54,11 @@
  #studio .studioBar button{font-size:12px;padding:5px}
  #studio strong{font-size:15px}
 }
+#studio .walkPanel{background:#dcece3;border-radius:8px;padding:12px;display:grid;gap:8px}
+#studio .walkPanel p{margin:0;overflow-wrap:anywhere}
+#studio .startPanel label{margin:12px 0}
+#studio .startPanel [hidden]{display:none}
+#studio .startPanel p{font-size:14px}
+#studio .startPanel [role=status]{color:#356155}
+#studio #replayLabel:not([hidden]){display:flex;align-items:center;gap:8px}
+#studio #replayLabel input{width:auto;accent-color:#176955}

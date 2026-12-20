@@ -43,10 +43,13 @@ meter{width:55%;margin:0 8px}
 
 main{container-type:size}
 section{overflow:auto;scrollbar-width:none}
-#world{position:relative;width:max(100%,135cqh);height:max(100%,48cqw)}
+main>section{display:flex;overscroll-behavior:contain}
+#world{position:relative;margin:auto;flex:none;overflow:hidden}
+#fullscreen{font-size:20px;padding:5px 10px}
 section button{font-size:clamp(10px,1.1vw,18px);padding:.25em .45em}
 #enter{z-index:2;background:#fff3c8;color:#183934;font-size:clamp(13px,1.2vw,18px);padding:.55em .75em;animation:rise .18s ease-out}
 #enter::after{content:"";position:absolute;top:100%;left:50%;border:7px solid transparent;border-top-color:#183934}
+#enter{max-width:min(75vw,92%);white-space:normal;overflow-wrap:anywhere}
 @keyframes rise{from{translate:-50% 0;opacity:0}}
 
 header{gap:clamp(6px,1.6vw,28px);flex-wrap:wrap}
@@ -65,10 +68,8 @@ dialog{max-height:92dvh}
 #auth .modes{display:flex;background:#dfd3ae;border-radius:8px;padding:4px;margin:16px 0}
 #auth button{width:100%;margin:0}
 #auth [aria-pressed=true]{background:#21443c;color:#fff5d8;box-shadow:none}
-#auth [aria-pressed=false],#guest{background:none;border-color:transparent;box-shadow:none;color:#21443c}
+#auth [aria-pressed=false]{background:none;border-color:transparent;box-shadow:none;color:#21443c}
 #auth [role=status]{color:#92381c;margin:12px 0;overflow-wrap:anywhere}
-#auth #guest{margin-top:8px;text-decoration:underline}
-#guest+span{display:block;text-align:center}
 #auth[inert]{opacity:.7}
 dialog:has(#auth){
  width:100%;height:100dvh;max-width:none;max-height:none;margin:0;
@@ -126,3 +127,59 @@ output{background:#203c37;color:#ffcf61;text-align:right;font:bold 24px monospac
 #mission span{color:#ffdc94;font:14px monospace}
 #mission{overflow-wrap:anywhere}
 #mission:not([hidden])~#tools{display:none}
+#checklist:not([hidden]){display:flex;gap:8px;flex-wrap:wrap;max-height:16vh;overflow:auto;padding:8px 5%;background:#203c37}
+#checklist span{font-size:14px;padding:4px 9px;border:1px solid #547c70;border-radius:6px;overflow-wrap:anywhere}
+#checklist .done{color:#aff5bc;background:#205039}
+.inventoryItem{background:#e6edcd;padding:10px;border-left:4px solid #27745c;overflow-wrap:anywhere}
+.uniforms{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:18px 0}
+.uniforms button{display:grid;justify-items:center;gap:8px;margin:0;padding:12px 4px;background:#fff9e7;box-shadow:none;border-color:#c6b990}
+.uniforms button[aria-pressed=true]{background:#ffcf69;border-color:#134039;box-shadow:inset 0 0 0 2px #134039}
+.uniforms canvas{width:44px;height:66px;image-rendering:pixelated}
+.locked #body .uniforms button{display:grid;text-align:center;padding:12px 4px}
+.responseForm{display:grid;gap:14px;margin:16px 0;padding:14px;background:#fffaf0;border:1px solid #caaf78;border-radius:9px;color:#203433}
+.responseForm label,.responseForm legend{display:block;font:600 14px/1.5 system-ui}
+.responseForm :is(input:not([type=radio]),textarea,select){display:block;font:16px system-ui;width:100%;padding:9px;border:1px solid #738d82;border-radius:6px;margin:4px 0 0;resize:vertical}
+.responseForm fieldset{min-width:0;border:0;padding:0;margin:0}
+.responseForm fieldset label{display:flex;gap:9px;padding:10px;background:white;border:1px solid #9cb2a8;border-radius:6px;margin-top:7px;cursor:pointer;overflow-wrap:anywhere}
+.responseForm fieldset label:has(:checked){background:#d8efe4;border-color:#137449}
+#studio .responseForm input[type=radio],.responseForm input[type=radio]{width:16px;flex:none;accent-color:#176854}
+#studio .trial .option{overflow-wrap:anywhere;margin:12px 0}
+#studio .trial .option strong{font-size:16px;letter-spacing:0}
+.responseNote{font:13px/1.45 system-ui;color:#486159}
+.responseForm>label{overflow-wrap:anywhere}
+
+/* Player conversations and progress */
+dialog.talk,#playerPanel{
+ width:min(520px,94vw);border:1px solid #99b5a9;border-radius:22px;
+ padding:clamp(17px,4vw,28px);background:#f3f6ed;color:#193f38;
+ box-shadow:0 20px 65px #071e2366;overflow-wrap:anywhere
+}
+dialog.talk::backdrop,#playerPanel::backdrop{background:#071e23a8;backdrop-filter:blur(3px)}
+.talk small{display:block;color:#486b61;margin:4px 28px 20px 0}
+.talk #body>h2{font:700 15px system-ui;display:flex;align-items:center;gap:9px}
+.talk #body>h2:before{content:"•••" / "";letter-spacing:1px;color:#ffda85;background:#21574c;border-radius:50%;padding:6px 7px}
+.talk #body>p,.talk .mine{padding:14px 18px;background:white;border-radius:4px 18px 18px;margin:9px 6% 20px 0;white-space:pre-wrap;box-shadow:0 2px 4px #163e3510}
+.talk .mine{margin:12px 0 18px auto;width:fit-content;max-width:88%;background:#22594d;color:white;border-radius:18px 4px 18px 18px}
+.talk #body>button,#playerPanel button:not(.dismiss){
+ display:block;width:100%;text-align:left;background:#fffdf6;color:#23493e;
+ border:1px solid #90afa0;border-radius:13px;box-shadow:0 2px #c7d7cc;
+ margin:9px 0;padding:13px 16px;font:600 15px/1.4 system-ui
+}
+.talk #body>button:before{content:"↪" / "";color:#28775c;margin-right:10px}
+.talk #body>button:is(:hover,:focus-visible),#playerPanel button:not(.dismiss):hover{background:#ffdc88;border-color:#bf8321;filter:none}
+#playerPanel .dismiss{float:right;background:transparent;border:none;box-shadow:none;font-size:24px;padding:0;margin:0}
+#playerPanel label{display:block;font-weight:600;margin:16px 0}
+#playerPanel strong{float:right;font:bold 16px monospace;color:#176452}
+#playerPanel meter{display:block;width:100%;height:18px}
+#playerPanel meter::-webkit-meter-bar{background:#d6e2d9;border:none}
+#playerPanel meter::-webkit-meter-optimum-value{background:#24836c;border-radius:8px}
+#playerPanel details{margin-top:14px;border-radius:12px;padding:14px;background:white}
+#playerPanel summary{cursor:pointer;font-weight:bold}
+#playerPanel li{margin:10px 0}
+.talk footer{display:flex;flex-wrap:wrap;gap:6px;border-top:1px solid #cfdbd1;margin-top:20px;padding-top:10px}
+.talk.locked #body footer button{width:auto;box-shadow:none;background:none;border:none;color:#356557;font:600 13px system-ui;padding:5px}
+@media(max-width:760px){
+ #arrival #chat small{display:none}
+ #arrival #chat footer{top:4px;right:4px;gap:3px;flex-wrap:wrap;justify-content:end}
+ #arrival #chat #body footer button{font-size:10px;padding:4px}
+}

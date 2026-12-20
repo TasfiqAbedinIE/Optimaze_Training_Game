@@ -1,10 +1,17 @@
-import {places,advance,available,attributes,blankScores,countdown,gameDuration} from './story.js'
+import {starts,startPanel,startIssue} from './start-events.js'
+import {responseTypes,configureResponse,authorResponse,responseIssue,responseForm,previewChoice} from './responses.js'
+import {buildingList,hasBuilding,advance,available,attributes,blankScores,countdown,gameDuration,destination,visibleEntities} from './story.js'
+import {editMap,placementError} from './map-editor.js'
+import {openBuilder} from './map-builder.js'
+import {validateInteractions,simulate,objectives,targetName} from './interactions.js'
 import './editor.css'
 
 const kinds=['question','dialogue','condition','complete','game_over','exploration']
-const newChoice=(i=1)=>({id:'a'+i,answer:'',next:'',effects:blankScores(),conditions:{},delaySeconds:0})
+const newChoice=(i=1)=>({id:'a'+i,answer:'',next:'',effects:blankScores(0),conditions:{},delaySeconds:0})
 const newNode=id=>({id,type:'question',speaker:'Guard',text:'',nextModule:'',choices:[newChoice(),newChoice(2)]})
 function validate(d){
+ const issue=startIssue(d)||validateInteractions(d)
+ if(issue)return issue
  if(!/^D[1-9]\d*M[1-9]\d*$/.test(d.code))return 'Use a module code like D1M2.'
  if(!d.title.trim()||!d.location.trim())return 'Enter a module title and location.'
  const seen=new Set(),stack=new Set()
@@ -13,7 +20,9 @@ function validate(d){
   if(seen.has(id))return
   const n=d.nodes.find(n=>n.id===id)
   if(!n)throw Error('Choose a target for each connection.')
-  if(n.type==='exploration'&&(!places.includes(n.target)||!n.speaker.trim()))throw Error('Choose a building and mission title for '+id+'.')
+  if(n.type==='exploration'&&(!(hasBuilding(d,n.target)||destination(d,n))||!n.speaker.trim()))throw Error('Choose a visible target and mission title for '+id+'.')
+  const error=responseIssue(n)
+  if(error)throw Error(n.id+' · '+error)
   if(!n.text.trim())throw Error('Enter dialogue for '+id+'.')
   if(n.choices.length&&!n.choices.some(c=>!Object.keys(c.conditions).length))throw Error(id+' needs an option without requirements.')
   if(n.type==='condition'&&Object.keys(n.choices.at(-1).conditions).length)throw Error('Leave the last route unconditional in '+id+'.')
@@ -26,11 +35,12 @@ function validate(d){
   }
   stack.delete(id)
  }
+ for(const e of d.entities||[])if(e.scope&&!d.nodes.some(n=>n.id===e.scope&&n.type==='exploration'))return 'Update map visibility for '+e.name+'.'
  try{visit(d.start)}catch(e){return e.message}
  const orphan=d.nodes.find(n=>!seen.has(n.id))
  if(orphan)return 'Connect or remove unused node '+orphan.id+'.'
 }
-export function openEditor(stories,publish,exit){
+export function openEditor(stories,publish,exit,maps,submissions){
  const root=document.createElement('dialog')
  root.id='studio'
  document.body.append(root)
@@ -80,12 +90,43 @@ export function openEditor(stories,publish,exit){
   dirty=true
  })
  btn(bar,'+ Node',()=>add())
+ btn(bar,'Map editor',openMap)
+ btn(bar,'Map builder',()=>openBuilder(root,maps))
+ btn(bar,'Responses',async()=>{
+  const modal=el(root,'dialog','','trial')
+  modal.onclose=()=>modal.remove()
+  btn(modal,'Close responses',()=>modal.close())
+  el(modal,'h2',doc.code+' · Responses')
+  const status=el(modal,'p','Loading…')
+  modal.showModal()
+  try{
+   const {rows}=await submissions(doc.code)
+   status.textContent=rows.length?'Latest '+rows.length+' submissions':'No submissions yet.'
+   for(const item of rows){
+    const row=div(modal,'option')
+    el(row,'b',item.player+' · '+item.node+' · v'+item.revision)
+    el(row,'p',new Date(item.created).toLocaleString()+(item.correct==null?'':item.correct?' · Correct':' · Incorrect'))
+    el(row,'strong',item.prompt)
+    item.labels.forEach((label,i)=>el(row,'p',label+' — '+(item.answers[i]||'Skipped')))
+   }
+  }catch(err){status.textContent=err.message}
+ })
  btn(bar,'Preview',preview)
  btn(bar,'Publish',async()=>{
+  if(!stories.some(s=>s.interactions)&&(doc.nodes.some(n=>n.rules?.length)||doc.entities?.some(e=>e.topics?.length))){
+   message.textContent='Reopen the editor after applying interactions.sql.'
+   return
+  }
+  if(doc.entities?.length&&!stories.some(s=>Array.isArray(s.entities))){
+   message.textContent='Map publishing requires map-editor.sql. Apply the migration and reopen the editor.'
+   return
+  }
   if(!check()||writing||!confirm('Publish '+doc.code+' to the live game?'))return
   writing=true;root.inert=true;message.textContent='Publishing…'
   try{
-   stories=await publish(doc)
+   const result=await publish(doc)
+   if(doc.entities?.length&&!result.find(s=>s.code===doc.code)?.entities)throw Error('Map support is missing. Apply map-editor.sql before publishing.')
+   stories=result
    changed=true
    load(stories.find(s=>s.code===doc.code))
    message.textContent='Published · Revision '+doc.revision
@@ -104,6 +145,10 @@ export function openEditor(stories,publish,exit){
  const message=el(root,'footer')
  message.setAttribute('role','status')
  function check(){
+  for(const e of doc.entities||[]){
+   const error=placementError(e,doc.entities,doc.campus?.layout)
+   if(error){message.textContent=e.name+' · '+error;return false}
+  }
   const issue=validate(doc)
   if(issue){message.textContent=issue;return false}
   return true
@@ -119,12 +164,93 @@ export function openEditor(stories,publish,exit){
   render()
   viewport.scrollTo(0,0)
  }
+ function setTarget(n,id){
+  const entity=doc.entities?.find(e=>e.id===id)
+  const label=targetName(doc,id)
+  if(n.speaker==='Find '+targetName(doc,n.target)+' Building'||n.speaker===n.autoTitle){
+   n.speaker=!id?'Choose a destination':entity?'Find '+label:'Find '+label+' Building'
+   n.autoTitle=n.speaker
+  }
+  if(n.text==='Walk to the building and enter at the door.'||n.text===n.autoText){
+   n.text=entity?(entity.type==='zone'?'Walk into '+label+'.':'Approach '+label+' and press E.'):'Walk to the building and enter at the door.'
+   n.autoText=n.text
+  }
+  n.target=id;n.choices[0].answer=(entity?'Reach ':'Enter ')+label
+ }
+ async function chooseCampus(){
+  const modal=el(root,'dialog','','trial')
+  modal.onclose=()=>modal.remove()
+  modal.showModal()
+  el(modal,'h2','Assign campus')
+  el(modal,'p','Choose a published version. Matching building names reconnect automatically. Check all markers and mission targets before publishing the module.')
+  function apply(campus){
+   const previous=buildingList(doc)
+   doc.campus=campus
+   const list=buildingList(doc)
+   const remap=id=>{
+    const old=previous.find(b=>b.id===id)
+    if(!old||list.some(b=>b.id===id))return id
+    return list.find(b=>b.name.toLowerCase()===old.name.toLowerCase())?.id||id
+   }
+   for(const n of doc.nodes)if(n.type==='exploration'){
+    const id=remap(n.target)
+    if(hasBuilding(doc,id))setTarget(n,id)
+    for(const rule of n.rules||[])rule.target=remap(rule.target)
+   }
+   dirty=true;render();modal.close()
+   message.textContent='Campus changed in draft. Check the Map editor for misplaced markers.'
+  }
+  btn(modal,'Use default campus',()=>apply(null))
+  const box=div(modal,'')
+  btn(modal,'Cancel',()=>modal.close())
+  try{
+   const list=(await maps('list',{})).maps.filter(m=>m.published)
+   if(!list.length)el(box,'p','Publish a layout in Map builder first.')
+   const versionButton=(m,v,parent)=>btn(parent,m.name+' · v'+v,async()=>{
+    modal.inert=true
+    try{
+     const rec=await maps('version',{id:m.id,version:v})
+     if(modal.open)apply({id:m.id,revision:v,layout:rec.layout})
+    }catch(err){el(box,'p',err.message)}finally{modal.inert=false}
+   })
+   for(const m of list){
+    const row=div(box,'')
+    versionButton(m,m.published,row)
+    if(m.published>1){
+     const older=btn(row,'Earlier versions',async()=>{
+      older.disabled=true
+      try{
+       const {versions}=await maps('open',{id:m.id})
+       older.remove()
+       for(const v of versions)if(v<m.published)versionButton(m,v,row)
+       if(versions.length===1)el(row,'p','No earlier published version.')
+      }catch(err){older.disabled=false;el(row,'p',err.message)}
+     })
+    }
+   }
+  }catch(err){el(box,'p',err.message)}
+ }
+ function openMap(){
+  const n=doc.nodes.find(n=>n.id===selected)
+  editMap(root,doc,n,(entities,target)=>{
+   doc.entities=entities
+   if(target)setTarget(n,target)
+   dirty=true;message.textContent='Map updated in draft · Publish to save the module.'
+   render()
+  },maps)
+ }
  function render(){
   meta.replaceChildren()
   field(meta,'Module',doc.code,v=>doc.code=v.trim().toUpperCase()).disabled=!!doc.revision
   field(meta,'Title',doc.title,v=>doc.title=v)
+  const assign=btn(meta,doc.campus?doc.campus.layout.name+' · v'+doc.campus.revision:'Default campus',chooseCampus)
+  assign.setAttribute('aria-label','Assign campus')
   field(meta,'Location',doc.location,v=>doc.location=v)
   field(meta,'Start node',doc.start,v=>doc.start=v,doc.nodes.filter(n=>['question','dialogue'].includes(n.type)).map(n=>n.id))
+  const trigger=btn(meta,'Start · '+starts[doc.startEvent?.kind||'auto'],()=>startPanel(root,doc,stories,event=>{
+   doc.startEvent=event;dirty=true;message.textContent='Start trigger updated. Publish the module to save.';render()
+  }))
+  trigger.setAttribute('aria-label','Module start trigger')
   inspect();graph()
  }
  function add(from,explore=false){
@@ -137,6 +263,7 @@ export function openEditor(stories,publish,exit){
    text:'Walk to the building and enter at the door.',
    choices:[{...newChoice(),answer:'Enter HR',next:from.next}]
   })
+  if(explore&&doc.campus)setTarget(n,buildingList(doc)[0]?.id||'')
   if(from)from.next=n.id
   selected=n.id;doc.nodes.push(n);dirty=true
   render()
@@ -167,7 +294,7 @@ export function openEditor(stories,publish,exit){
    coords.set(n.id,{x,y})
    const b=btn(board,'',()=>{selected=n.id;inspect();graph()},'card '+n.type+(selected===n.id?' selected':''))
    b.style.left=x+'px';b.style.top=y+'px'
-   el(b,'small',(n.id===doc.start?'START · ':'')+n.id+' / '+n.type)
+   el(b,'small',(n.id===doc.start?'START · ':'')+n.id+' / '+(responseTypes[n.response?.kind]||n.type))
    el(b,'span',n.text||'Write dialogue…')
    el(b,'small',n.choices.length?n.choices.map(c=>(c.next||'?')+(c.delaySeconds?' ('+c.delaySeconds+'s)':'')).join(' · '):n.nextModule||'End')
   }
@@ -183,6 +310,43 @@ export function openEditor(stories,publish,exit){
    svg.append(line)
   })
  }
+ function rulesPanel(n){
+  const options=[...buildingList(doc).map(b=>[b.id,b.name]),...visibleEntities(doc,n.id).map(e=>[e.id,e.name])]
+  const box=div(side,'rules')
+  el(box,'h4','Objectives and item rules')
+  el(box,'p','Required tasks must be done before the final target. Use the same item name to carry it between missions.')
+  const list=el(box,'datalist');list.id='itemNames'
+  for(const item of new Set([...stories,doc].flatMap(s=>s.nodes.flatMap(a=>a.rules?.map(r=>r.give)||[])).filter(Boolean)))el(list,'option',item).value=item
+  const refresh=()=>{dirty=true;message.textContent='Unpublished changes';box.remove();rulesPanel(n)}
+  for(const [i,r] of (n.rules||[]).entries()){
+   const block=div(box,'option')
+   field(block,'When interacting with',r.target,v=>{
+    if(r.label==='Visit '+targetName(doc,r.target))r.label='Visit '+targetName(doc,v)
+    r.target=v;if(v===n.target)r.required=true
+    refresh()
+   },options)
+   field(block,'Objective',r.label,v=>r.label=v).maxLength=100
+   if(r.target===n.target)el(block,'b','Final target')
+   else field(block,'Completion',r.required?'Required':'Optional',v=>r.required=v==='Required',['Required','Optional'])
+   for(const [key,label] of [['need','Requires item'],['give','Give item']]){
+    const input=field(block,label,r[key],v=>r[key]=v.trim())
+    input.maxLength=60;input.placeholder='None';input.setAttribute('list',list.id)
+    input.onchange=()=>{
+     input.value=r[key]
+     if(key==='give'&&r.give&&!Array.from(list.options).some(o=>o.value===r.give))el(list,'option',r.give).value=r.give
+    }
+   }
+   field(block,'Missing item message',r.blocked,v=>r.blocked=v).maxLength=300
+   btn(block,'Remove rule',()=>{n.rules.splice(i,1);refresh()})
+  }
+  btn(box,'+ Interaction rule',()=>{
+   const ids=options.map(o=>Array.isArray(o)?o[0]:o)
+   const target=[n.target,...ids].find(id=>!n.rules?.some(r=>r.target===id))
+   if(!target||n.rules?.length>=32)return message.textContent='No more targets available for this mission.'
+   ;(n.rules??=[]).push({target,label:'Visit '+targetName(doc,target),required:true,need:'',give:'',blocked:''})
+   refresh();side.scrollTop=side.scrollHeight
+  })
+ }
  function inspect(){
   side.replaceChildren();side.scrollTop=0
   const n=doc.nodes.find(n=>n.id===selected)
@@ -195,34 +359,45 @@ export function openEditor(stories,publish,exit){
    dirty=true;selected=doc.start;render()
   })
   const pair=div(side,'pair')
-  field(pair,'Type',n.type,v=>{
+  field(pair,'Type',n.response?.kind||n.type,v=>{
+   delete n.response
    n.type=v;n.nextModule=''
    delete n.target
-   if(v==='exploration'){
+   delete n.rules
+   if(responseTypes[v])configureResponse(n,v,newChoice)
+   else if(v==='exploration'){
     n.target='HR';n.speaker='Find HR Building'
     n.choices=[{...newChoice(),answer:'Enter HR',next:n.choices[0]?.next||''}]
+    if(doc.campus)setTarget(n,buildingList(doc)[0]?.id||'')
    }else if(['complete','game_over'].includes(v))n.choices=[]
    else if(v==='dialogue')n.choices=[{...newChoice(),answer:'Continue',next:n.choices[0]?.next||''}]
    else while(n.choices.length<2)n.choices.push(newChoice(n.choices.length+1))
    render()
-  },n.id===doc.start?kinds.slice(0,2):kinds)
+  },[...(n.id===doc.start?kinds.slice(0,2):kinds),...Object.entries(responseTypes)])
   const mission=n.type==='exploration'
   if(mission){
-   field(side,'Enter building',n.target,v=>{
-    if(n.speaker==='Find '+n.target+' Building')n.speaker='Find '+v+' Building'
-    n.target=v;n.choices[0].answer='Enter '+v;inspect()
-   },places)
-   el(side,'p','Walk to the entrance and press E. Other buildings stay accessible.')
+   if(!hasBuilding(doc,n.target)&&!destination(doc,n))el(side,'p','Missing target. Choose a building or marker on this campus.')
+   field(side,'Mission target',n.target,v=>{setTarget(n,v);inspect()},[...buildingList(doc).map(b=>[b.id,b.name]),...visibleEntities(doc,n.id).map(e=>[e.id,e.name])])
+   btn(side,'Pick on map',openMap)
+   el(side,'p',destination(doc,n)?.type==='zone'?'Walking into the zone advances this mission.':'Approach the target and press E.')
   }
   field(pair,mission?'Mission title':'Speaker',n.speaker,v=>n.speaker=v)
-  field(side,mission?'Mission instructions':n.type==='condition'?'Internal routing note':'Dialogue',n.text,v=>n.text=v,null,'textarea')
+  field(side,mission?'Mission instructions':n.type==='condition'?'Internal routing note':n.response?'Prompt':'Dialogue',n.text,v=>n.text=v,null,'textarea')
+  if(n.response){
+   const box=div(side,'rules')
+   el(box,'h4',responseTypes[n.response.kind])
+   authorResponse(n,{box,el,field,btn,newChoice,refresh:()=>{
+    const top=side.scrollTop
+    dirty=true;render();side.scrollTop=top
+   }})
+  }
   if(n.type==='complete')field(side,'Offer next module',n.nextModule,v=>n.nextModule=v,[['','End here'],...stories.filter(s=>s.code!==doc.code).map(s=>s.code)])
   if(n.type==='condition')el(side,'p','First matching route wins. Leave the final route unconditional.')
   n.choices.forEach((c,i)=>{
    const block=div(side,'option'),head=div(block,'row')
-   el(head,'b',(n.type==='condition'?'Route ':'Choice ')+(i+1))
+   el(head,'b',n.response?c.answer:(n.type==='condition'?'Route ':'Choice ')+(i+1))
    if(n.choices.length>2)btn(head,'Remove',()=>{n.choices.splice(i,1);dirty=true;render()})
-   if(!mission)field(block,n.type==='condition'?'Route label':'Answer',c.answer,v=>c.answer=v)
+   if(!mission&&!n.response)field(block,n.type==='condition'?'Route label':'Answer',c.answer,v=>c.answer=v)
    field(block,mission?'On arrival':'Go to',c.next,v=>c.next=v,[['','Select node'],...doc.nodes.filter(a=>a!==n).map(a=>[a.id,a.id+' · '+a.text.slice(0,30)])])
    btn(block,'+ Create linked node',()=>add(c))
    btn(block,'+ Insert exploration',()=>add(c,true))
@@ -237,7 +412,7 @@ export function openEditor(stories,publish,exit){
    function numbers(p,obj,optional){
     const box=div(p,'numbers')
     for(const k of attributes){
-     const input=field(box,k,obj[k]??'',v=>{
+     const input=field(box,k,obj[k]??(optional?'':0),v=>{
       if(optional&&!v)delete obj[k]
       else obj[k]=Math.max(-9999,Math.min(9999,Math.trunc(Number(v))))
      },null,'number')
@@ -247,24 +422,29 @@ export function openEditor(stories,publish,exit){
    }
    el(block,'h4','Score changes')
    numbers(block,c.effects,false)
-   if(!mission&&n.type!=='dialogue'){
+   if(!mission&&!n.response&&n.type!=='dialogue'){
     const details=el(block,'details')
     details.open=!!Object.keys(c.conditions).length
     el(details,'summary','Minimum scores to unlock')
     numbers(details,c.conditions,true)
    }
   })
-  if(['question','condition'].includes(n.type))btn(side,'+ Choice',()=>{
+  if(!n.response&&['question','condition'].includes(n.type))btn(side,'+ Choice',()=>{
    let i=1
    while(n.choices.some(c=>c.id==='a'+i))i++
    n.choices.push(newChoice(i));dirty=true;render();side.scrollTop=side.scrollHeight
   })
+  if(mission)rulesPanel(n)
  }
  function preview(){
   if(!check())return
   const modal=el(root,'dialog','','trial')
+  const progress={inventory:[],completed:[]}
+  const rules=doc.nodes.flatMap(n=>n.rules||[])
+  const carried=new Set(rules.map(r=>r.need).filter(item=>item&&!rules.some(r=>r.give===item)))
   modal.onclose=()=>modal.remove()
-  function play(r){
+  function play(r,notice=''){
+   if(!r){progress.inventory=[];progress.completed=[]}
    modal.replaceChildren()
    const n=doc.nodes.find(n=>n.id===(r?.node||doc.start))
    if(r?.readyAt>Date.now()){
@@ -277,15 +457,35 @@ export function openEditor(stories,publish,exit){
    el(modal,'small','PREVIEW · '+n.id)
    el(modal,'h2',n.speaker)
    el(modal,'p',r?.reply||n.text)
+   if(progress.inventory.length)el(modal,'p','Inventory · '+progress.inventory.join(', '))
    if(!r||r.status==='active'){
-    for(const c of n.choices.filter(c=>available(c,r?.scores)))btn(modal,n.type==='exploration'?'Simulate entering '+n.target:c.answer,()=>play(advance(doc,r,c.id,n.target)))
+    const entity=destination(doc,n)
+    if(notice)el(modal,'p',notice)
+    if(r)for(const item of carried)if(!progress.inventory.includes(item)){
+     btn(modal,'Simulate carrying '+item,()=>{progress.inventory.push(item);play(r)})
+    }
+    for(const rule of objectives(n)){
+     btn(modal,(progress.completed.includes(rule.target)?'✓ ':'')+rule.label,()=>play(r,simulate(n,rule.target,progress)))
+    }
+    if(n.response)responseForm(modal,n,values=>play(advance(doc,r,previewChoice(n,values))))
+    else for(const c of n.choices.filter(c=>available(c,r?.scores)))btn(modal,n.type==='exploration'?(entity?'Simulate reaching '+entity.name:'Simulate entering '+targetName(doc,n.target)):c.answer,()=>{
+     const error=n.type==='exploration'&&simulate(n,n.target,progress)
+     if(error)return play(r,error)
+     play(advance(doc,r,c.id,n.target))
+    })
    }else el(modal,'h3',r.status==='failed'?'Game over':'Module complete')
    if(r)el(modal,'p',attributes.map(k=>k+' '+r.scores[k]).join(' · '))
    btn(modal,'Try again',()=>play())
    btn(modal,'Close preview',()=>modal.close())
   }
-  play();modal.showModal()
+  if(doc.startEvent&&doc.startEvent.kind!=='auto'){
+   const event=doc.startEvent
+   el(modal,'h2',starts[event.kind])
+   el(modal,'p',event.hint||'Explore freely until the event occurs.')
+   btn(modal,'Simulate trigger',()=>play())
+   btn(modal,'Close preview',()=>modal.close())
+  }else play()
+  modal.showModal()
  }
  load(stories[0]);root.showModal()
 }
-

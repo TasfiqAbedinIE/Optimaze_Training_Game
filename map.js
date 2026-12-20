@@ -129,13 +129,103 @@ for(const [x,y] of [[39,100],[197,42],[265,40],[359,64],[458,54],[542,39],[49,15
 }
 for(const y of [275,324])box(2,y,14,13,'#dbb478')
 for(let j=0;j<5;j++)r(6,291+j*6,12,3,cream)
+// Interaction points use the same coordinates as the player and doors.
+export const guides=[
+ [54,300,'Security guard'],
+ [184,294,'Gate junction'],
+ [184,178,'North junction'],
+ [362,182,'Office junction'],
+ [484,244,'East junction']
+]
+for(const [i,[a,b]] of guides.entries()){
+ r(a-10,b+8,21,4,'#644f4380')
+ if(i===0){
+  // Uniform, reflective vest and peaked cap.
+  box(a-7,b-4,14,15,'#284961')
+  box(a-9,b-10,18,14,'#f5be43')
+  r(a-7,b-4,14,2,cream);r(a-1,b-8,3,10,ink)
+  box(a-7,b-21,14,13,'#de9461')
+  r(a-4,b-15,2,2,ink);r(a+2,b-15,2,2,ink)
+  box(a-8,b-25,16,7,'#355369');r(a-10,b-20,20,2,ink)
+  r(a-1,b-23,3,3,'#ffe888')
+ }else{
+  box(a-3,b-14,7,24,'#b87540')
+  for(const [dy,d] of [[-17,1],[-7,-1]]){
+   box(a-10,b+dy,21,10,'#176155')
+   r(a-5,b+dy+4,11,2,cream)
+   for(const k of [-1,1])r(a+2*d,b+dy+4+k*2,2,2,cream)
+  }
+ }
+}
 const terrain=c.getImageData(0,0,600,360)
+export function drawCampus(ctx,entities,editing=false){
+ ctx.putImageData(terrain,0,0)
+ drawEntities(ctx,entities,editing)
+}
+export const roles={Operator:'#238883',Guard:'#386393',Storeman:'#cc762d',Manager:'#4c506a',Employee:'#9364c7',Supervisor:'#e3af32'}
+export function drawEntities(ctx,entities,editing=false){
+ for(const e of entities){
+  const {x,y}=e
+  const rect=(a,b,w,h,color)=>{ctx.fillStyle=color;ctx.fillRect(x+a,y+b,w,h)}
+  if(e.type==='zone'){
+   if(editing){
+    rect(-e.w/2,-e.h/2,e.w,e.h,'#5e39df55')
+    ctx.strokeStyle='#4b26ad';ctx.lineWidth=2
+    ctx.strokeRect(x-e.w/2,y-e.h/2,e.w,e.h)
+   }
+   continue
+  }
+  rect(-10,1,21,4,'#18393455')
+  if(e.type==='npc'){
+   rect(-7,-12,14,15,ink);rect(-2,-3,4,6,'#bbaa75')
+   rect(-9,-15,18,12,ink);rect(-7,-13,14,8,roles[e.role]||roles.Employee)
+   rect(-7,-27,14,14,ink);rect(-5,-22,10,8,'#ffc582')
+   rect(-3,-20,2,2,ink);rect(2,-20,2,2,ink)
+   if(e.stride){
+    rect(-6,1+e.stride*2,5,4,ink);rect(2,1-e.stride*2,5,4,ink)
+    rect(e.facing<0?-7:5,-21,2,4,'#efa264')
+   }
+   switch(e.role){
+    case 'Guard':
+     rect(-8,-28,16,5,'#365882');rect(-9,-24,18,2,ink);rect(-1,-27,3,3,'#ffd961');break
+    case 'Operator':
+     rect(-7,-26,14,4,'#68cfbb');rect(-5,-17,10,3,'#defaf3');rect(-4,-11,8,7,'#194d56');break
+    case 'Manager':
+     rect(-3,-13,6,6,cream);rect(-1,-12,2,8,'#b02d46');rect(-5,-21,10,1,ink);break
+    case 'Storeman':
+     rect(-10,-10,12,11,ink);rect(-9,-9,10,9,'#da9653');rect(-5,-9,2,5,cream);break
+    case 'Supervisor':
+     rect(-7,-27,14,5,'#ffbe2f');rect(-9,-23,18,2,'#da8520');rect(-7,-9,14,2,cream);break
+    default:rect(2,-12,3,4,cream)
+   }
+   rect(-4,-34,9,5,cream);rect(-1,-30,3,3,cream)
+  }else if(e.type==='object'){
+   rect(-9,-13,18,16,ink);rect(-7,-11,14,12,'#d87631')
+   rect(-7,-11,14,4,'#ffb746');rect(-2,-11,4,9,cream)
+  }else{
+   rect(-2,-14,5,17,ink);rect(-11,-21,23,16,ink)
+   rect(-9,-19,19,12,'#327ab3');rect(-1,-18,3,3,cream);rect(-1,-14,3,6,cream)
+  }
+ }
+}
 const sprite=['...kkkk...','..kyyyyk..','.kyywyzyk.','.kyywyzyk.','kyyyyyyyyk','.kkkkkkkk.','.khsssssk.','.ksksksSk.','..kssssk..','.kbwywwbk.','.kbyyyybk.','.ksbyybsk.','..kbbbbk..','..kbbkbk..','..kkk.kkk.']
 const colors={k:'#242e39',y:'#409aff',z:'#2256b3',w:'#fff6cc',b:'#2452ab',s:'#ffbb77',S:'#ce794e',h:'#774431'}
-export function draw(x,y,next,t,moving,room){
+export const uniforms={Blue:['#409aff','#2452ab'],Teal:['#2dc9b4','#12695f'],Amber:['#ffbd36','#ac5b19'],Red:['#fc615b','#9d283e'],Violet:['#b38af6','#633eb2'],Green:['#82cb51','#37723f']}
+export function wear(name){
+ const [y,b]=uniforms[name]||uniforms.Blue
+ Object.assign(colors,{y,b,z:b})
+ return y
+}
+export function portrait(canvas,name){
+ const [y,b]=uniforms[name],palette={...colors,y,b,z:b},ctx=canvas.getContext('2d')
+ sprite.forEach((row,j)=>[...row].forEach((p,i)=>{
+  if(palette[p]){ctx.fillStyle=palette[p];ctx.fillRect(i,j,1,1)}
+ }))
+}
+export function draw(x,y,next,t,moving,room,entities=[]){
  y+=15
  if(room)room(t)
- else c.putImageData(terrain,0,0)
+ else drawCampus(c,entities)
  if(next>=0){
  let [a,b]=doors[next];b+=12+Math.round(Math.sin(t/230)*2)
  box(a-6,b-24,12,14,'#ffcf39');r(a-1,b-21,2,5,ink);r(a-1,b-15,2,2,ink)
