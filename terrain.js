@@ -1,3 +1,4 @@
+import {drawZones} from './zone-portals.js'
 import {drawEquipment} from './equipment.js'
 import {fixtures,detail,solid} from './interiors.js'
 import {drawBuildings} from './buildings.js'
@@ -129,6 +130,7 @@ export function renderTerrain(ctx,d,art,view){
  }
  drawEquipment(ctx,d,view)
  drawBuildings(ctx,d,view)
+ drawZones(ctx,d,view)
  if(cursor&&!preview){
   ctx.strokeStyle='#fff';ctx.lineWidth=2
   ctx.strokeRect(x(cursor.x),y(cursor.y),cursor.w*size,cursor.h*size)

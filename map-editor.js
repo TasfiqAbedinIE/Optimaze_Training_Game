@@ -1,3 +1,4 @@
+import {activityEffects} from './activity-effects.js'
 import {walkIssue,walkFrame,walkPanel} from './walks.js'
 import * as base from './map.js'
 import {campus} from './buildings.js'
@@ -160,6 +161,7 @@ export function editMap(root,doc,node,save,maps,record=null){
   }
   field('name','Name')
   field('message','Interaction text','textarea')
+  activityEffects(props,'Interaction attributes',e)
   if(!record)field('scope','Visible during','select')
   if(e.type==='npc'){
    function changeWalk(route){
@@ -183,18 +185,22 @@ export function editMap(root,doc,node,save,maps,record=null){
     e.role=role.value;panel()
    }
    label.append(role);props.prepend(label)
+   const note=document.createElement('small')
+   note.textContent='Conversation choices · The first choice sets the score. Other replies can be read without scoring again.'
+   props.append(note)
    for(const [i,t] of (e.topics||[]).entries()){
     for(const key of ['question','reply']){
      const label=document.createElement('label')
-     label.textContent=(key==='question'?'Player question ':'Character reply ')+(i+1)
+     label.textContent=(key==='question'?'Player choice ':'Character reply ')+(i+1)
      const input=document.createElement(key==='question'?'input':'textarea')
      input.maxLength=key==='question'?120:500
      input.value=t[key];input.oninput=()=>t[key]=input.value
      label.append(input);props.append(label)
     }
-    action(props,'Remove topic '+(i+1),()=>{e.topics.splice(i,1);panel()})
+    activityEffects(props,'Choice '+(i+1)+' attributes',t)
+    action(props,'Remove choice '+(i+1),()=>{e.topics.splice(i,1);panel()})
    }
-   if((e.topics?.length||0)<8)action(props,'+ Conversation topic',()=>{
+   if((e.topics?.length||0)<8)action(props,'+ Conversation choice',()=>{
     (e.topics??=[]).push({question:'',reply:''});panel()
    })
   }
@@ -289,13 +295,17 @@ export function editMap(root,doc,node,save,maps,record=null){
    if(!e.name.trim()||error){active=e;panel();return status(error||'Enter a name.')}
    if(e.scope&&!missions.some(m=>m.id===e.scope))return status('Update visibility for '+e.name+'.')
   }
+  for(const e of entities){
+   const labels=(e.topics||[]).map(t=>t.question.trim().toLowerCase())
+   if(labels.some(v=>!v)||e.topics?.some(t=>!t.reply.trim()))return status('Complete every choice and reply for '+e.name+'.')
+   if(new Set(labels).size!==labels.length)return status('Give each choice for '+e.name+' different text.')
+  }
   for(const m of missions){
    const id=m===node?target:m.target
    if(!places.includes(id)&&!entities.some(e=>e.id===id&&(!e.scope||e.scope===m.id)))
     return status('The target must be visible during '+m.id+'.')
   }
   if(record){
-   if(entities.some(e=>e.topics?.some(t=>!t.question.trim()||!t.reply.trim())))return status('Complete all character questions and replies.')
    modal.inert=true
    try{
     const result=await maps('save',{id:record.id,revision:record.revision,layout:{...layout,characters:entities}})

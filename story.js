@@ -5,8 +5,8 @@ export const entityTypes={npc:'Character',object:'Object',sign:'Sign',zone:'Trig
 export const visibleEntities=(story,node)=> (story?.entities||[]).filter(e=>!e.scope||e.scope===node)
 export const destination=(story,node)=>visibleEntities(story,node.id).find(e=>e.id===node.target)
 export const attributes=['Respect','Communication','Integrity','Patience','Responsibility','Intelligence','Creativity']
-export const blankScores=(base=50)=>Object.fromEntries(attributes.map(k=>[k,base]))
-export const available=(choice,scores)=>Object.entries(choice.conditions).every(([k,min])=>(scores?.[k]??50)>=min)
+export const blankScores=(base=0)=>Object.fromEntries(attributes.map(k=>[k,base]))
+export const available=(choice,scores)=>Object.entries(choice.conditions).every(([k,min])=>(scores?.[k]??0)>=min)
 export function advance(story,previous,choiceId,building){
  const scores={...blankScores(),...previous?.scores}
  let node=story.nodes.find(n=>n.id===(choiceId?previous?.node||story.start:story.start))
@@ -19,8 +19,11 @@ export function advance(story,previous,choiceId,building){
   const c=node.choices.find(c=>(node.type==='condition'||c.id===choiceId)&&available(c,scores))
   if(!c)throw Error('Choice unavailable. Reload to continue.')
   delay+=c.delaySeconds??0
-  for(const k of attributes)scores[k]+=c.effects[k]??0
-  failed=Object.values(scores).some(v=>v<0)
+  for(const k of attributes){
+   const value=scores[k]+(c.effects[k]??0)
+   if(value<0)failed=true
+   scores[k]=Math.max(0,Math.min(50,value))
+  }
   node=story.nodes.find(n=>n.id===c.next)
   choiceId=null
   if(failed)break

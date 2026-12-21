@@ -1,7 +1,9 @@
+import {atZone} from './zone-portals.js'
 import {campusCanvas} from './terrain.js'
 import {spawnPoint,passable,entrance} from './buildings.js'
 
 export function arrivalIssue(layout,{x,y}){
+ if(atZone(layout,x,y))return 'Choose an arrival point outside other portals.'
  if(!passable(layout,x,y))return 'Choose walkable ground.'
  for(const b of layout.buildings||[]){
   const [a,c]=entrance(b)
@@ -28,6 +30,16 @@ export function portalEditor(root,rpc,source,building,apply){
  const $=q=>modal.querySelector(q),map=$('#destinationMap'),version=$('#destinationVersion')
  const link=$('#linkPortal'),status=$('[role=status]'),canvas=$('canvas'),ctx=canvas.getContext('2d')
  const saved=building.portal
+ const zone=building.id?.startsWith('zone_')
+ if(zone){
+  $('p').textContent='Walk into the zone to travel automatically. On a two-way link, leave the arrival marker and walk back onto it to return.'
+  $('p').insertAdjacentHTML('afterend',`<div class="mbPair">
+   <label>Direction<select id="zoneDirection"><option value="both">Two-way</option><option value="out">One-way</option></select></label>
+   <label>Transition<select id="zoneFade"><option value="0">Instant</option><option value="250">Fade · 0.25 s</option><option value="500">Fade · 0.5 s</option><option value="1000">Fade · 1 s</option></select></label>
+  </div>`)
+  $('#zoneDirection').value=saved?.twoWay===false?'out':'both'
+  $('#zoneFade').value=String(saved?.fade??500)
+ }
  let layout,arrival,background,request=0
  $('#portalTitle').textContent=building.name+' · Portal editor'
  $('#cancelPortal').onclick=()=>modal.close()
@@ -77,7 +89,9 @@ export function portalEditor(root,rpc,source,building,apply){
  link.onclick=()=>{
   if(!layout||arrivalIssue(layout,arrival))return
   if(building.interior&&!confirm('Replace this embedded interior with the map link? Undo restores the interior.'))return
-  apply({id:map.value,revision:Number(version.value),arrival,name:layout.name})
+  apply({id:map.value,revision:Number(version.value),arrival,name:layout.name,...(zone?{
+   twoWay:$('#zoneDirection').value==='both',fade:Number($('#zoneFade').value)
+  }:{})})
   modal.close()
  }
  modal.showModal()

@@ -34,7 +34,7 @@ export function inspectMachine(layout,x,y){
   if(distance>=best)continue
   best=distance
   const type=catalog[m.machine][0]
-  result={id:m.id,type:'object',role:type,name:m.code,x:a,y:b,message:[
+  result={id:m.id,effects:m.effects,type:'object',role:type,name:m.code,x:a,y:b,message:[
    m.operation,m.line&&'Line '+m.line,m.status,m.cycle?m.cycle+' s / cycle':'',
    m.staff+(m.staff===1?' operator':' operators'),m.model,m.notes
   ].filter(Boolean).join(' · ')}

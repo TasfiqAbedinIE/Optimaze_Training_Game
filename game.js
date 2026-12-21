@@ -1,3 +1,4 @@
+import {crossing} from './zone-portals.js'
 import {walkFrame,walkIssue} from './walks.js'
 import {responseForm} from './responses.js'
 import {inspectMachine} from './equipment.js'
@@ -74,7 +75,16 @@ document.addEventListener('fullscreenchange',()=>{
  full.setAttribute('aria-label',full.title)
  resizeCamera()
 })
+let activeZone
+const resumeMission=document.createElement('button')
+resumeMission.textContent='Return to mission'
+resumeMission.hidden=true
+$('#inventory').after(resumeMission)
+resumeMission.onclick=()=>{
+ if(!busy&&activeZone&&!activeZone.twoWay){travel([]);savePosition()}
+}
 function setCampus(layout=task.campus?.layout){
+ activeZone=null;resumeMission.hidden=true
  activeLayout=layout
  ;({doors,sites,clear,route,guides,places=classic,width=600,height=360,spawn=[32,304]}=layout?campus(layout):base)
  canvas.width=width;canvas.height=height
@@ -98,10 +108,10 @@ function drawCustom(){
  ctx.drawImage(background,0,0)
  base.drawEntities(ctx,staff)
  if(!inside)base.drawEntities(ctx,markers)
- if(inside||parentMap&&!outside){
+ if(activeZone?activeZone.twoWay:inside||parentMap&&!outside){
   ctx.fillStyle='#15514d';ctx.fillRect(spawn[0]-16,spawn[1]-8,32,16)
   ctx.fillStyle='#ffde80';ctx.font='bold 10px monospace';ctx.textAlign='center'
-  ctx.fillText('EXIT',spawn[0],spawn[1]+3)
+  ctx.fillText(activeZone?'BACK':'EXIT',spawn[0],spawn[1]+3)
  }
 }
 import {arrival} from './arrival.js'
@@ -146,21 +156,24 @@ function go(a,b){
 }
 // Resolve only immutable maps included in the assigned story. Save door IDs, never client layouts.
 function resolveTrip(trail){
- let layout=mapStory().campus?.layout,arrival
+ let layout=mapStory().campus?.layout,arrival,zone
  for(const id of trail){
-  const b=layout?.buildings?.find(item=>item.id===id)
+  zone=layout?.zonePortals?.find(item=>item.id===id)
+  const b=zone||layout?.buildings?.find(item=>item.id===id)
   if(!b)return
   const p=b.portal
   layout=p?mapStory().campus.destinations?.[p.id+':'+p.revision]:b.interior
   if(!layout)return
   arrival=p?.arrival||layout.spawn
  }
- return {layout,arrival}
+ return {layout,arrival,zone}
 }
 function travel(trail,point,returnDoor){
  const trip=resolveTrip(trail)
  if(!trip)return false
  setCampus(trip.layout)
+ activeZone=trip.zone?.portal
+ resumeMission.hidden=!activeZone||activeZone.twoWay
  if(trip.arrival)spawn=[trip.arrival.x*16,trip.arrival.y*16]
  const at=returnDoor?doors[places.indexOf(returnDoor)]:point&&clear(...point)?point:spawn
  switchRoom(trail.length?trail:false,false,at)
@@ -190,7 +203,7 @@ function completeTarget(q,building){
  const final=q.target===building
  return run(async()=>{
   await change(final?'enter':'interact',{module:task.code,node:q.id,revision:task.revision,building,choice:q.choices[0].id})
-  if(final)return presentOutcome()
+  if(final||state.outcome?.status==='failed')return presentOutcome()
   updateInventory()
   const rule=ruleAt(q,building)
   feedback(rule.label,rule.give?'In inventory · '+rule.give:'Objective complete.')
@@ -209,6 +222,7 @@ function activate(e,replay=false){
  keys.clear();path=[]
  return run(async()=>{
   await change(replay?'replay':'activate',{module:task.code,revision:task.revision,kind:e.type,target:e.id})
+  if(state.outcome?.status==='failed')return report()
   gate()
  })
 }
@@ -220,23 +234,44 @@ function explore(code,arrival){
   gate()
  })
 }
-function showMarker(e){
- if(!outside&&!inside&&state.pendingStart&&task.startEvent.target===e.id)return activate(e)
+async function activity(e,topic){
+ const saved=await storyRPC(topic?'topic':'inspect',{
+  module:task.code,revision:task.revision,runId:state.runId??state.startedAt,
+  entity:e.id,question:topic?.question,index:topic?e.topics.indexOf(topic):undefined,
+  trail:Array.isArray(inside)?inside:[],outside
+ })
+ if(!saved.saved)throw Error('Update the game database to enable interaction attributes.')
+ if(saved.outcome){
+  state.outcome=saved.outcome
+  if(state.outcome.status==='failed'){state.pendingStart=false;report();return false}
+ }
+ return true
+}
+function showMarker(e,scored=false){
+ const trigger=!outside&&!inside&&state.pendingStart&&task.startEvent.target===e.id
+ if(trigger&&!e.topics?.length)return activate(e)
+ if(!scored&&Object.values(e.effects||{}).some(Boolean))return run(async()=>{
+  if(await activity(e))showMarker(e,true)
+ })
  const q=mission()
  const rule=ruleAt(q,e.id)
  const linked=rule||q?.target===e.id
  const finish=()=>completeTarget(q,e.id)
- if(!e.message&&!e.topics?.length&&!rule&&linked)return finish()
+ if(!e.message&&!e.topics?.length&&!rule&&linked&&!scored)return finish()
  show('<small></small><h2></h2><p></p>')
  if(dialog.open)dialog.classList.add('talk')
  $('#body small').textContent=e.role||entityTypes[e.type]
  $('#body h2').textContent=e.name
  $('#body p').textContent=e.message||rule?.label||(e.topics?.length?'What would you like to know?':'No tasks assigned.')
- for(const topic of e.topics||[])button(topic.question,()=>run(async()=>{
-  await storyRPC('topic',{module:task.code,revision:task.revision,runId:state.runId??state.startedAt,entity:e.id,question:topic.question})
+ if(e.topics?.some(t=>Object.values(t.effects||{}).some(Boolean)))add(body,'small','Only your first choice counts toward your attributes.')
+ const options=[]
+ for(const topic of e.topics||[])options.push(button(topic.question,()=>run(async()=>{
+  if(!await activity(e,topic))return
   replyBubble(topic.question)
   $('#body p').textContent=topic.reply
- }))
+  for(const option of options)option.remove()
+  if(trigger)button('Start module',()=>activate(e))
+ })))
  if(state.completed?.includes(e.id))button('Completed · Back to campus',()=>dialog.close())
  else if(linked)button(rule?.give?'Collect '+rule.give:'Continue',finish)
  else button(inside?'Back to map':'Back to campus',()=>dialog.close())
@@ -250,7 +285,7 @@ function checkZones(){
  }
  const entered=here.filter(e=>!occupied.has(e.id))
  occupied=new Set(here.map(e=>e.id))
- const zone=entered.find(e=>ruleAt(mission(),e.id)&&!state.completed?.includes(e.id))||entered.find(e=>e.id===mission()?.target)||entered.find(e=>e.message)
+ const zone=entered.find(e=>ruleAt(mission(),e.id)&&!state.completed?.includes(e.id))||entered.find(e=>e.id===mission()?.target)||entered.find(e=>e.message||Object.values(e.effects||{}).some(Boolean))
  if(zone)showMarker(zone)
 }
 function interact(){
@@ -277,12 +312,26 @@ function interact(){
  }
  const portal=activeLayout?.buildings?.[near]?.portal
  const entries=portal&&passed()?state.events?.filter(e=>e.map===portal.id):null
- if(entries?.length===1)return explore(entries[0].code,portal.arrival)
  if(entries?.length){
-  show('<h2>Choose a module</h2>')
-  for(const e of entries)button("Route "+(entries.indexOf(e)+1),()=>explore(e.code,portal.arrival))
-  return
+  const entry=entries.find(e=>e.code===state.outcome.nextModule)||entries[0]
+  return explore(entry.code,portal.arrival)
  }
+ if(!inside&&!outside&&passed()&&state.outcome.nextModule){
+  const index=near
+  return run(async()=>{
+   const next=await storyRPC('play',{code:state.outcome.nextModule})
+   const matches=portal?next.campus?.id===portal.id:
+    campusKey(next)===campusKey(task)&&next.location===targetName(task,places[index])
+   if(!matches)return enterBuilding(index,q)
+   await change('continue')
+   if(portal&&clear(portal.arrival.x*16,portal.arrival.y*16))
+    switchRoom(false,false,[portal.arrival.x*16,portal.arrival.y*16])
+   gate()
+  })
+ }
+ enterBuilding(near,q)
+}
+function enterBuilding(near,q){
  if(inside&&background){
   if(near<doors.length){
    const b=activeLayout.buildings[near]
@@ -322,7 +371,7 @@ function updateEntrance(){
  }
  if(inside){
   if(background){
-   const exit=Math.hypot(x-spawn[0],y-spawn[1])<=15
+   const exit=!activeZone&&Math.hypot(x-spawn[0],y-spawn[1])<=15
    near=path.length?-1:exit?doors.length:doors.findIndex(([a,b],i)=>{
     const door=activeLayout.buildings[i]
     return (door.portal||door.interior)&&Math.hypot(x-a,y-b)<=10
@@ -442,6 +491,20 @@ window.onkeydown=e=>{
 window.onkeyup=e=>keys.delete(e.key.toLowerCase())
 window.onblur=()=>keys.clear()
 let last=0,budget=0
+function crossPath(ox,oy){
+ if(!background||busy||dialog.open||panel.open||(!mission()&&!passed()&&!state.pendingStart))return
+ const hit=crossing(activeLayout,activeZone,{x:ox/16,y:oy/16},{x:x/16,y:y/16})
+ if(!hit)return
+ const back=hit==='return',portal=back?activeZone:hit.portal
+ const trail=back?inside.slice(0,-1):[...(inside||[]),hit.id]
+ const zone=back&&resolveTrip(inside)?.zone
+ const point=zone&&[(zone.x+zone.w/2)*16,(zone.y+zone.h/2)*16]
+ if(!travel(trail,point))return feedback('Map unavailable','Reopen the game to reload the linked map.')
+ savePosition()
+ if(portal.fade&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
+  world.animate([{opacity:.1},{opacity:1}],{duration:portal.fade})
+ return true
+}
 function frame(t){
  if(!user)return requestAnimationFrame(frame)
  if(animation){
@@ -473,7 +536,7 @@ function frame(t){
   if(free(x,y+dy))y+=dy
  }
  const moving=x!==ox||y!==oy
- if(moving){
+ if(moving&&!crossPath(ox,oy)){
   rememberPosition()
   updateEntrance()
   checkZones()
@@ -758,18 +821,16 @@ async function modules(){
   add(group,'summary',m.code+' · '+m.title)
   const topics=add(group,'ol','')
   for(const text of m.topics)add(topics,'li',text)
-  if(m.code===task.code&&passed()&&state.outcome.nextModule)
-   add(group,'button','Continue',()=>{panel.close();run(async()=>{await change('continue');gate()})})
  }
 }
 function scores(){
  openPanel('Attributes')
- add(panel,'p','Each attribute starts at 50.')
- const values=attributes.map(k=>state.outcome?.scores?.[k]??50)
- const max=Math.max(100,...values)
+ add(panel,'p','Each attribute starts at 0 and can reach 50.')
+ const values=attributes.map(k=>state.outcome?.scores?.[k]??0)
+ const max=50
  attributes.forEach((name,i)=>{
   const row=add(panel,'label',name)
-  add(row,'strong',values[i])
+  add(row,'strong',values[i]+' / '+max)
   const bar=add(row,'meter','')
   bar.max=max;bar.value=values[i]
  })
@@ -850,14 +911,7 @@ function report(){
  $('#body small').textContent=task.code+' · '+task.location
  if(!inline)dialog.classList.add('talk')
  if(!inline)$('#body p').textContent=(state.outcome.speaker||'Guard')+' — '+state.outcome.reply
- if(ok)for(const event of state.events||[]){
-  if(event.code!==state.outcome.nextModule)button('Explore route '+(state.events.indexOf(event)+1),()=>explore(event.code))
- }
- if(ok&&state.outcome.nextModule)button('Continue',()=>run(async()=>{
-  await change('continue')
-  gate()
- }))
- if(ok)button('Explore campus',()=>{leaveScene();dialog.close()})
+ if(ok&&inline)button('Close',()=>{leaveScene();dialog.close()})
  if(inline)body.querySelector('.answers').append(...body.querySelectorAll('footer button'))
  if(!ok)lock()
 }

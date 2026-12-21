@@ -63,7 +63,7 @@ try{
  assert.ok(Date.now()>=due)
  assert.equal(await page.getByText('Story editor').count(),0)
  await page.locator("#body button").first().click()
- await page.click("text=Explore campus")
+ await page.click("text=Close")
  await page.reload()
  await page.click("#account")
  await page.click("#reset")

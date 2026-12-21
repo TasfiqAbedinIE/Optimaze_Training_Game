@@ -1,3 +1,4 @@
+import {activityEffects} from './activity-effects.js'
 import {catalog,states} from './equipment.js'
 import {metric} from './terrain.js'
 
@@ -30,8 +31,11 @@ export function equipmentPanel(panel,edit){
   edit(patch)
  }
  return (m,meters)=>{
+  const opened=panel.querySelector('details')?.open
+  panel.querySelector('details')?.remove()
   panel.hidden=!m?.machine
   if(panel.hidden)return
+  activityEffects(panel,'Inspection attributes',m,effects=>edit({effects})).open=!!opened
   panel.querySelector('h3').textContent=catalog[m.machine][0]
   panel.querySelector('b').textContent=metric(m.w*meters)+' × '+metric(m.h*meters)+' · '+m.turn*90+'°'
   for(const field of fields)field.value=m[field.dataset.key]

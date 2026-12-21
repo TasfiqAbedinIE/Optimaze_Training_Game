@@ -62,3 +62,8 @@
 #studio .startPanel [role=status]{color:#356155}
 #studio #replayLabel:not([hidden]){display:flex;align-items:center;gap:8px}
 #studio #replayLabel input{width:auto;accent-color:#176955}
+
+#studio details summary{cursor:pointer;font-weight:650;overflow-wrap:anywhere}
+#studio .props details,#studio #machinePanel details{border:1px solid #b9cec5;border-radius:8px;background:white;padding:10px;min-width:0}
+#studio details .numbers{margin-top:8px}
+#studio details .numbers input{min-width:0;width:100%}

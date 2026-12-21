@@ -1,3 +1,4 @@
+import {activityEffects} from './activity-effects.js'
 import {starts,startPanel,startIssue} from './start-events.js'
 import {responseTypes,configureResponse,authorResponse,responseIssue,responseForm,previewChoice} from './responses.js'
 import {buildingList,hasBuilding,advance,available,attributes,blankScores,countdown,gameDuration,destination,visibleEntities} from './story.js'
@@ -337,6 +338,10 @@ export function openEditor(stories,publish,exit,maps,submissions){
     }
    }
    field(block,'Missing item message',r.blocked,v=>r.blocked=v).maxLength=300
+   if(r.target!==n.target)activityEffects(block,'Objective attributes',r,effects=>{
+    r.effects=effects;dirty=true;message.textContent='Unpublished changes'
+   })
+   else el(block,'small','Set final target attributes under Score changes above.')
    btn(block,'Remove rule',()=>{n.rules.splice(i,1);refresh()})
   }
   btn(box,'+ Interaction rule',()=>{
@@ -429,7 +434,8 @@ export function openEditor(stories,publish,exit,maps,submissions){
     numbers(details,c.conditions,true)
    }
   })
-  if(!n.response&&['question','condition'].includes(n.type))btn(side,'+ Choice',()=>{
+  if(!n.response&&['dialogue','question','condition'].includes(n.type))btn(side,'+ Choice',()=>{
+   if(n.type==='dialogue')n.type='question'
    let i=1
    while(n.choices.some(c=>c.id==='a'+i))i++
    n.choices.push(newChoice(i));dirty=true;render();side.scrollTop=side.scrollHeight

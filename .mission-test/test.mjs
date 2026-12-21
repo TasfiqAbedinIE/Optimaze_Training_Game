@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 const db=new PGlite()
 try{
 await db.exec("create role anon; create role authenticated; create schema extensions; create function extensions.digest(text,text) returns bytea language sql as 'select sha256(convert_to($1,''UTF8''))'")
-for(const f of ['schema','gameplay','questions','branching','timing','clock','missions','accounts-only','map-editor','interactions','map-builder','buildings','interiors','portals','camera-characters','map-version-deletion','equipment','responses','start-events','attributes','player-history']){
+for(const f of ['schema','gameplay','questions','branching','timing','clock','missions','accounts-only','map-editor','interactions','map-builder','buildings','interiors','portals','camera-characters','map-version-deletion','equipment','responses','start-events','attributes','player-history','attribute-scale','zone-portals','activity-attributes']){
  console.log(f)
  await db.exec(fs.readFileSync(f+'.sql','utf8'))
 }
@@ -36,7 +36,7 @@ assert.equal(r.outcome.status,'passed')
 const draft=await call('play',{code:'D1M1'})
 const node=draft.nodes.find(n=>n.target==='HR'&&n.id===draft.nodes.find(n=>n.id==='welcome').choices[0].next)
 node.rules=[
- {target:'Store',label:'Collect pass',required:true,need:'',give:'Pass',blocked:''},
+ {target:'Store',label:'Collect pass',effects:{Creativity:3},required:true,need:'',give:'Pass',blocked:''},
  {target:'Sewing',label:'Optional tour',required:false,need:'Pass',give:'',blocked:'Get a pass'},
  {target:'HR',label:'Register',required:true,need:'Pass',give:'ID',blocked:''}
 ]
@@ -51,7 +51,9 @@ assert.match((await answer('a1','enter','HR')).error,/required/)
 assert.equal((await answer('a1','interact','Sewing')).error,'Get a pass')
 await assert.rejects(answer('a1','interact','HR'))
 await assert.rejects(answer('a1','interact','Printing'))
+const beforeStore=r.outcome.scores.Creativity
 for(let i=0;i<2;i++)await answer('a1','interact','Store')
+assert.equal((await call('load')).outcome.scores.Creativity,beforeStore+3)
 r=await call('load')
 assert.deepEqual(r.inventory,['Pass'])
 assert.deepEqual(r.completed,['Store'])
@@ -119,6 +121,13 @@ const portal={id,revision:1,arrival:{x:2.5,y:2.5}}
 const linked=p=>({...officeMap,buildings:[{...office,portal:p}]})
 for(const bad of [{...portal,revision:99},{...portal,arrival:{x:-1,y:2}},null])
  await assert.rejects(maps('save',{layout:linked(bad)}))
+const gate={id:'zone_test',x:3,y:4,w:2,h:1,portal:{...portal,name:'Workshop',twoWay:true,fade:500}}
+const pathMap={...terrain,zonePortals:[gate]}
+for(const zones of [[gate,gate],[{...gate,x:7}],[{...gate,x:0,y:7}],[{...gate,portal:{...gate.portal,revision:999}}]])
+ await assert.rejects(maps('save',{layout:{...terrain,zonePortals:zones}}))
+const pathDraft=await maps('save',{layout:pathMap})
+assert.deepEqual(pathDraft.layout.zonePortals,[gate])
+await maps('save',{id:pathDraft.id,revision:1,layout:terrain})
 const dest=await maps('save',{layout:linked(portal)})
 const remove=(id,revision,version)=>maps('delete_version',{id,revision,version})
 assert.match((await remove(id,2,1)).error,/draft/)
@@ -177,19 +186,38 @@ await assert.rejects(db.query('select * from game_private.submissions'))
 await assert.rejects(db.query("select game_private.story_before_responses('t','load','{}')"))
 const training=(await call('editor')).stories.find(s=>s.code==='D1M1')
 const teacher={id:'map_staff',name:'Ms. Farzana',type:'npc',x:32,y:32,scope:'',message:'',walk:{speed:16,pause:1,mode:'back',points:[{x:88,y:32}]}}
-training.campus={id,revision:3}
+const staff={...teacher,walk:undefined,role:'Employee',id:'actor_reception',x:80,y:40,topics:[
+ {question:'Help?',reply:'Yes',effects:{Intelligence:2}},{question:'Ignore',reply:'No',effects:{Integrity:-2}}]}
+await assert.rejects(maps('save',{layout:{...terrain,characters:[{...staff,effects:{Other:5}}]}}))
+const officeDraft=await maps('save',{layout:{...terrain,characters:[staff]}})
+await maps('publish',{id:officeDraft.id,revision:1})
+training.campus={id:officeDraft.id,revision:1}
 teacher.topics=[{question:'Where?',reply:'Here'}]
-training.entities=[teacher]
+const colleague={...teacher,id:'map_colleague',name:'Operator',x:96,y:96,walk:undefined,effects:{Patience:2},topics:[
+ {question:'Hi',reply:'Hello',effects:{Communication:4}},{question:'Bye',reply:'Goodbye',effects:{Communication:8}}]}
+training.entities=[teacher,colleague]
 training.nodes=[{id:'start',speaker:'HR',text:'Sign here',type:'dialogue',choices:[choice('done')]},training.nodes.at(-1)]
 training.start='start'
 training.nodes[0].choices[0].effects.Respect=1
+training.nodes[0].choices[0].effects.Creativity=75
 training.startEvent={kind:'npc',target:'map_staff',repeat:true}
 await assert.rejects(call('publish',{...training,startEvent:{kind:'npc',target:'missing'}}))
 await assert.rejects(call('publish',{...training,entities:[{...teacher,walk:{...teacher.walk,points:[{x:9999,y:0}]}}]}))
 await call('publish',training)
-const pending=await call('reset')
+let pending=await call('reset')
 assert.equal(pending.pendingStart,true)
 assert.deepEqual((await call('history')).played,[])
+const ask={entity:colleague.id,module:'D1M1',revision:pending.story.revision,runId:pending.startedAt}
+assert.equal((await call('inspect',ask)).outcome.scores.Patience,2)
+for(const question of ['Hi','Hi','Bye'])assert.equal((await call('topic',{...ask,question})).outcome.scores.Communication,4)
+assert.equal((await call('load')).pendingStart,true)
+assert.deepEqual((await call('history')).played[0].topics,['Hi','Bye'])
+assert.equal((await call('topic',{...ask,entity:staff.id,question:'Help?'})).outcome.scores.Intelligence,2)
+assert.ok((await call('topic',{...ask,entity:staff.id,question:'Help?',trail:['fake']})).error)
+pending=await call('reset')
+assert.equal((await call('topic',{...ask,entity:staff.id,question:'Ignore',runId:pending.startedAt})).outcome.status,'failed')
+assert.equal((await call('load')).pendingStart,false)
+pending=await call('reset')
 const req={module:'D1M1',node:'start',choice:'a1',revision:pending.story.revision,kind:'npc',target:teacher.id}
 assert.ok((await call('answer',req)).error)
 assert.ok((await call('activate',{...req,target:'fake'})).error)
@@ -205,9 +233,10 @@ const historyFor=async token=>(await db.query("select public.game_story('history
 assert.deepEqual(await historyFor('second'),await call('history'))
 assert.deepEqual((await historyFor('other')).played,[])
 assert.ok((await historyFor('invalid')).expired)
-assert.equal((await call('answer',req)).outcome.scores.Respect,51)
+assert.equal((await call('answer',req)).outcome.scores.Respect,1)
+assert.equal((await call('load')).outcome.scores.Creativity,50)
 assert.equal((await call('replay',req)).outcome,null)
-assert.equal((await call('answer',req)).outcome.scores.Respect,51)
+assert.equal((await call('answer',req)).outcome.scores.Respect,1)
 await assert.rejects(db.query("select game_private.story_before_events('t','load','{}')"))
 for(const kind of ['zone','object','map']){
  training.revision++

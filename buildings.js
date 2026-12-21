@@ -1,3 +1,4 @@
+import {zoneIssue} from './zone-portals.js'
 import {walkIssue} from './walks.js'
 import {equipmentIssue} from './equipment.js'
 import {solid} from './interiors.js'
@@ -48,6 +49,7 @@ export function buildingIssue(d){
  }
  const start=spawnPoint(d)
  if(!passable(d,start.x,start.y))return 'Move the player start onto open ground.'
+ return zoneIssue(d,passable,[...doors,[start.x,start.y]])
 }
 export const spawnPoint=d=>d.spawn||{x:.5,y:d.height-.5}
 export function campus(d){

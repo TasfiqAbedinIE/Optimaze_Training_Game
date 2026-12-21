@@ -1,3 +1,4 @@
+import {rectangle,atZone,crossing} from './zone-portals.js'
 import {walkFrame} from './walks.js'
 import {catalog,equipmentArt,inspectMachine} from './equipment.js'
 import {equipmentPanel} from './equipment-panel.js'
@@ -10,7 +11,7 @@ import './map-builder.css'
 import {templates,buildingIssue,spawnPoint,passable,entrance} from './buildings.js'
 
 const clamp=(v,min,max)=>Math.min(max,Math.max(min,v))
-const snapshot=d=>({...d,machines:(d.machines||[]).map(m=>({...m})),buildings:(d.buildings||[]).map(b=>({...b})),props:d.props.map(p=>({...p})),assets:[...d.assets]})
+const snapshot=d=>({...d,zonePortals:[...d.zonePortals||[]],machines:(d.machines||[]).map(m=>({...m})),buildings:(d.buildings||[]).map(b=>({...b})),props:d.props.map(p=>({...p})),assets:[...d.assets]})
 const footprint=d=>metric(d.width*d.meters)+' × '+metric(d.height*d.meters)
 
 export function openBuilder(root,rpc){
@@ -23,7 +24,7 @@ export function openBuilder(root,rpc){
  <div class="mbWork">
  <div class="mbPanel"><div class="outdoor"><h3>Buildings</h3>
  <select id="template" aria-label="Building template"><option>Office</option><option>Factory</option><option>Warehouse</option></select>
- <button data-tool="building">+ Place building</button></div><button data-tool="spawn">Set player start</button>
+ <button data-tool="building">+ Place building</button><button data-tool="zone">+ Zone portal</button></div><button data-tool="spawn">Set player start</button>
  <label class="mbCheck"><input id="collisions" type="checkbox"> Show collision</label>
  <h3>Library</h3>
  <button data-picker="surfaces">Terrain</button><button data-picker="tools">Tools</button><button data-picker="props">Items</button><button data-picker="equipment">Equipment</button>
@@ -187,7 +188,7 @@ export function openBuilder(root,rpc){
  }
  function mode(next){
   tool=next;selected=null;cursor=null
-  say(({machine:'Click to place equipment on the tile grid. Choose Move to edit a station.',building:'Click to place the building. Leave one tile clear on all sides.',spawn:'Choose open ground for the blue player start marker.',brush:'Drag to paint. Scroll to zoom. Hold Space and drag to pan.',rectangle:'Drag across the tiles to fill a rectangle.',move:'Drag a building or prop to move it. Select a building to edit its properties.',remove:'Select a prop to remove it. Undo restores it.',pan:'Drag to pan. Choose Fit to center the entire map.',place:'Click on the map to place a prop.'})[tool])
+  say(({zone:'Drag across a path to add a portal. Click an existing zone to edit or unlink it.',machine:'Click to place equipment on the tile grid. Choose Move to edit a station.',building:'Click to place the building. Leave one tile clear on all sides.',spawn:'Choose open ground for the blue player start marker.',brush:'Drag to paint. Scroll to zoom. Hold Space and drag to pan.',rectangle:'Drag across the tiles to fill a rectangle.',move:'Drag a building or prop to move it. Select a building to edit its properties.',remove:'Select a prop to remove it. Undo restores it.',pan:'Drag to pan. Choose Fit to center the entire map.',place:'Click on the map to place a prop.'})[tool])
   update()
  }
  for(const b of el.querySelectorAll('[data-picker]'))b.setAttribute('aria-label',b.textContent)
@@ -429,6 +430,15 @@ export function openBuilder(root,rpc){
  btn('duplicate').onclick=()=>{duplicate={...selected};mode('building')}
  $('#template').onchange=()=>{duplicate=null;mode('building')}
  $('#collisions').onchange=draw
+ function editZone(z){
+  portalEditor(el,rpc,record.id,{...z,name:'Zone portal'},portal=>{
+   const old=snapshot(d)
+   d.zonePortals=(d.zonePortals||[]).filter(o=>o.id!==z.id)
+   if(portal)d.zonePortals.push({...z,portal})
+   commit(old)
+   say(portal?'Zone linked to '+portal.name+'. Test it in Walk preview.':'Zone removed.')
+  })
+ }
  canvas.onpointerdown=e=>{
   if(preview||drag||e.button>1)return
   const p=point(e),pan=space||tool==='pan'||e.button===1
@@ -436,6 +446,11 @@ export function openBuilder(root,rpc){
   canvas.focus();canvas.setPointerCapture(e.pointerId)
   if(pan){drag={pan:true,x:e.clientX-left,y:e.clientY-top};return}
   const old=snapshot(d)
+  if(tool==='zone'){
+   const z=atZone(d,p.x,p.y)
+   if(z)return editZone(z)
+   drag={old,start:p,mode:tool};return
+  }
   if(tool==='spawn'){
    const s=position(p)
    d.spawn={x:Math.round(s.x*4)/4,y:Math.round(s.y*4)/4}
@@ -484,6 +499,7 @@ export function openBuilder(root,rpc){
   const p=bounded(point(e)),brush=Number($('#brush').value)
   $('#coords').textContent=metric(p.x*d.meters)+' / '+metric(p.y*d.meters)
   cursor=tool==='brush'?{x:Math.floor(p.x)-(brush-1)/2,y:Math.floor(p.y)-(brush-1)/2,w:brush,h:brush}:null
+  if(drag?.mode==='zone')cursor=rectangle(drag.start,p)
   if(tool==='machine')cursor={x:Math.floor(p.x),y:Math.floor(p.y),w:station.w,h:station.h}
   if(tool==='building'){
    const {w,h}=duplicate||templates[$('#template').value]
@@ -513,11 +529,17 @@ export function openBuilder(root,rpc){
   if(!drag)return
   if(!drag.pan){
    canvas.onpointermove(e)
+   if(drag.mode==='zone'){
+    const z={...cursor,id:'zone_'+crypto.randomUUID()}
+    cursor=drag=null;draw()
+    const issue=buildingIssue({...d,zonePortals:[...d.zonePortals||[],z]})
+    return issue?say(issue):editZone(z)
+   }
    if(drag.origin){
     if(selected.x===drag.origin.x&&selected.y===drag.origin.y)update()
     else if(selected.machine)acceptMachine(drag.old)
     else acceptBuilding(drag.old)
-   }else if(d.machines?.length&&['rectangle','brush'].includes(drag.mode)&&buildingIssue(d)){
+   }else if((d.machines?.length||d.zonePortals?.length)&&['rectangle','brush'].includes(drag.mode)&&buildingIssue(d)){
     const issue=buildingIssue(d)
     d=drag.old;selected=null;update();say(issue)
    }else commit(drag.old)
@@ -537,15 +559,15 @@ export function openBuilder(root,rpc){
  btn('out').onclick=()=>zoom(.8)
  btn('fit').onclick=fit
  $('#grid').onchange=draw
- async function previewTravel(){
+ async function previewTravel(zone){
   const player=preview
   if(player.loading)return
   held.clear()
-  if(player.back){
+  if(!zone&&player.back){
    Object.assign(player,player.trail.pop(),{back:false,door:null})
    return
   }
-  const b=player.door
+  const b=zone||player.door
   if(!b?.portal&&!b?.interior)return
   player.loading=true
   try{
@@ -557,14 +579,16 @@ export function openBuilder(root,rpc){
     const img=new Image();img.src=asset.src;await img.decode();art[asset.id]=img
    }
    const {layout:parent,x,y,exit}=player
-   player.trail.push({layout:parent,x,y,exit})
+   player.trail.push({layout:parent,x,y,exit,entry:player.entry})
    const entry=p?.arrival||layout.spawn
-   Object.assign(player,{layout,exit:entry,...entry,door:null})
+   Object.assign(player,{layout,entry:zone?.portal,exit:zone&&!p.twoWay?null:entry,...entry,door:null})
   }catch(e){if(preview===player){togglePreview();say(e.message)}}
   finally{player.loading=false}
  }
  function walk(t){
   if(!preview)return
+  if(preview.loading){frame=requestAnimationFrame(walk);return}
+  const previous={x:preview.x,y:preview.y}
   const d=preview.layout
   const step=Math.min(50,t-last)*.006;last=t
   const down=(a,b)=>held.has(a)||held.has(b)
@@ -573,11 +597,17 @@ export function openBuilder(root,rpc){
   const x=preview.x+dx*speed,y=preview.y+dy*speed
   if(passable(d,x,preview.y))preview.x=x
   if(passable(d,preview.x,y))preview.y=y
+  const hit=crossing(d,preview.entry,previous,preview)
+  if(hit){
+   preview.back=hit==='return'
+   previewTravel(preview.back?null:hit)
+   frame=requestAnimationFrame(walk);return
+  }
   const door=d.buildings?.find(b=>{const [a,c]=entrance(b);return Math.hypot(a-preview.x,c-preview.y)<.75})
   preview.door=door
-  preview.back=preview.exit&&Math.hypot(preview.exit.x-preview.x,preview.exit.y-preview.y)<=.94
+  preview.back=!preview.entry&&preview.exit&&Math.hypot(preview.exit.x-preview.x,preview.exit.y-preview.y)<=.94
   const nearby=inspectMachine(d,preview.x*16,preview.y*16)
-  say(preview.loading?'Loading destination…':preview.back?d.name+' · Return [E]':door?'Entrance · '+door.name+(door.portal||door.interior?' · Enter [E]':''):nearby?nearby.name+' · '+nearby.message:'Walk with WASD or arrow keys. Escape returns to editing.')
+  say(preview.loading?'Loading destination…':preview.back?d.name+' · Return [E]':door?'Entrance · '+door.name+(door.portal||door.interior?' · Enter [E]':''):nearby?nearby.name+' · '+nearby.message:preview.entry?d.name+(preview.entry.twoWay?' · Walk away and back to return':' · One-way'): 'Walk with WASD or arrow keys. Escape returns to editing.')
   size=cameraSize(canvas.width,canvas.height,d.width*16,d.height*16,d.camera)[0]/d.width
   left=offset(preview.x*size,canvas.width,d.width*size,left,d.camera)
   top=offset(preview.y*size,canvas.height,d.height*size,top,d.camera)

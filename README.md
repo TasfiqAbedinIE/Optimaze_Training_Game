@@ -19,8 +19,8 @@ Sign into the hosted game using the existing owner account. Open Story editor fr
 3. Set score changes on each answer. Minimum scores hide unavailable choices. Leave at least one unconditional choice. A condition node chooses the first matching route automatically. Put the unconditional fallback last.
    Set **Delay before next dialogue (real seconds)** on each choice or route. Five real seconds equal one game minute. A 300-second delay waits 60 game minutes (five real minutes). Enter 0 for immediate delivery or up to 86400 seconds per link. Automatic condition routes add their delays to the selected answer. Delays apply to completion and dismissal dialogue too. The clock starts at Day 1, 8:00 AM. It advances while away, rolls over at midnight, and resets with a full restart. Preview includes a Skip wait button. Publish to store delays in dialogue_choices.delay_seconds. Players use a server deadline. Time away counts toward the wait.
 
-4. End each path with Complete or Game over. For an optional follow-up, publish the destination module first and select it under Offer next module on a Complete node. Players may continue directly or use Module later. Location is a dialogue label. Publishing does not change map buildings.
-5. Preview from 50 and try each path. Publish saves the whole graph atomically and updates its revision. Draft edits live in memory until published. Reload the editor if someone else published first. No loops or unreachable nodes are allowed.
+4. End each path with Complete or Game over. For an optional follow-up, publish the destination module first and select it under Offer next module on a Complete node. Players enter via a linked portal or a matching building on the same map. Publishing does not change map buildings.
+5. Preview from 0 and try each path. Publish saves the whole graph atomically and updates its revision. Draft edits live in memory until published. Reload the editor if someone else published first. No loops or unreachable nodes are allowed.
 
 D1M1 starts at the factory gate. A serious violation leads directly to Game over. Otherwise a cumulative attribute below zero ends the run. Scores carry through linked modules. Attributes shows seven scores. Account settings offers a full restart. Restart keeps notes and signed-in decision history. Previously completed runs keep their outcomes. Restart to play the new version. If an active module changes revision, the player is prompted to restart.
 
@@ -149,6 +149,28 @@ In Map editor, select a character and use + Walking path. Click the first destin
 
 
 ### Player progress and attributes
-Apply attributes.sql once after start-events.sql before using the updated player. Existing gains and losses are carried over relative to 50. Review existing minimum score conditions, which remain absolute. Intelligence and Creativity start with zero change on existing choices.
+Apply attributes.sql once after start-events.sql before using the updated player. Then apply attribute-scale.sql once to remove the previous 50-point bonus. Attributes start at 0 and cap at 50. Review existing minimum score conditions, which remain absolute. Intelligence and Creativity start with zero change on existing choices.
 
 Apply player-history.sql once after attributes.sql. Module loads visited prompts and selected topics from Supabase per account and playthrough. A full restart starts a new history. Account settings contains Restart game and, for eligible completed modules, Replay current module.
+
+### Phase 5D.2 — Automatic zone portals
+
+Apply zone-portals.sql once after the earlier map and start-event migrations. Existing maps keep their current behavior.
+
+1. Publish the destination map. In Map builder open the source map and choose **+ Zone portal** under Buildings.
+2. Drag a rectangle across the walkable end of the path. Choose the destination version and click its map to set the arrival point. Choose a direction and fade, then **Link map**.
+3. In **Walk preview**, walk into the marked zone. Two-way trips return when you leave the arrival marker and walk back onto it. A one-way trip has no automatic return. In gameplay, **Return to mission** takes you to the original map start.
+4. Publish the source map, assign that version to the module in Story editor and publish the module. Republish and relink if you later change the destination version.
+
+Select **+ Zone portal** and click a zone to change or remove its link. Keep zones clear of doors, spawn points, mission targets and obstacles. Each independent map supports up to 32 zones. Travel keeps the current objective active. Mission targets on the source map become available again when you return.
+
+### Conversation choices and activity attributes
+
+Apply activity-attributes.sql after player-history.sql, attribute-scale.sql and zone-portals.sql.
+
+- In Map editor select a character. Use Interaction text for the prompt and **+ Conversation choice** for each player response. Enter the character reply and expand **Choice attributes** to change any of the seven scores. Existing topics are already choices. Add up to eight per character.
+- **Interaction attributes** apply when talking to a character, reading a sign, inspecting an object or reaching a trigger zone. Equipment has **Inspection attributes** in Map builder. An interaction and a selected response can each award points.
+- In Story editor choose **+ Choice** on a dialogue to branch it into a question. Each branch has its own next node and Score changes. Forms and graded questions use the existing submission or correctness routes. Use Objective attributes on intermediate interaction rules and the exploration node's Score changes for the final destination.
+- Opening an interaction scores once. Only the first reply selected for each character affects scores, even when its values are zero. Reopen a conversation to read another reply. Scores cap at 50 and a negative total ends the run. A replay restores the score and award history from module entry.
+- Other characters remain available before a character-triggered module starts. When the designated character has choices, choose a reply and then **Start module**. Without choices the trigger starts immediately.
+- For permanent staff, save the map draft, publish a new map version, assign it and publish the module. For module characters, apply the map edits and publish the module.
