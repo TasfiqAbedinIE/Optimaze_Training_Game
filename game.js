@@ -1,3 +1,4 @@
+import {matchesRoute} from './cross-map.js'
 import {sequenceScene} from './sequence-editor.js'
 import {crossing} from './zone-portals.js'
 import {walkFrame,walkIssue} from './walks.js'
@@ -6,7 +7,7 @@ import {inspectMachine} from './equipment.js'
 import {cameraSize,offset} from './camera.js'
 import {room,walkable} from './cutting.js'
 import * as base from './map.js'
-import {campus} from './buildings.js'
+import {campus,closeToBuilding} from './buildings.js'
 import {campusCanvas} from './terrain.js'
 import {directions} from './directions.js'
 import {blockedReason,objectives,ruleAt,targetName} from './interactions.js'
@@ -27,16 +28,58 @@ const campusKey=doc=>doc?.campus?doc.campus.id+'-'+doc.campus.revision:''
 let parentMap=null,outside=false
 const mapStory=()=>outside?parentMap.story:task
 async function findParent(doc,ticket,previous){
- const code=doc.startEvent?.after
- if(!code||!doc.campus)return null
- const story=previous?.code===code?previous:await storyRPC('play',{code},ticket)
- const door=story.campus?.layout.buildings?.find(b=>b.portal?.id===doc.campus.id)
- return door?{story,door}:null
+ const id=doc.campus?.id
+ if(!id)return null
+ // A scripted handoff can start another module without crossing a door.
+ if(previous?.campus?.id===id&&parentMap)return parentMap
+ const checked=new Set([doc.code])
+ async function from(code){
+  if(!code||checked.has(code))return null
+  checked.add(code)
+  const story=previous?.code===code?previous:await storyRPC('play',{code},ticket)
+  if(story.campus?.id===id)return null
+  const door=story.campus?.layout.buildings?.find(b=>b.portal?.id===id)
+  return door?{story,door}:null
+ }
+ const direct=await from(previous?.code)||await from(doc.startEvent?.after)
+ if(direct||doc.code==='D1M1')return direct
+ // On a new device there is no local position or previous module in memory.
+ const {played=[]}=await storyRPC('history',{},ticket)
+ for(const entry of played.slice().reverse()){
+  const parent=await from(entry.code)
+  if(parent)return parent
+ }
+ return null
+}
+function remoteHere(){
+ const r=mission()?.remote
+ if(!matchesRoute(r,outside?parentMap?.story.code:'',inside||[]))return
+ const campus=mapStory()?.campus
+ const dest=inside?campus?.destinations?.[r.map+':'+r.revision]:campus?.layout
+ if(dest!==activeLayout||!inside&&(campus.id!==r.map||campus.revision!==r.revision))return
+ return r
+}
+function remoteZone(){
+ const r=remoteHere()
+ if(r?.kind==='zone'&&Math.floor(x/16)===r.x&&Math.floor(y/16)===r.y)
+  return completeTarget(mission(),'map_remote')
+}
+async function prepareMissionParent(){
+ const code=state.outcome?.status==='active'&&task.nodes.find(n=>n.id===state.outcome.node)?.remote?.parent
+ if(!code||parentMap?.story.code===code)return
+ const story=await storyRPC('play',{code})
+ const door=story.campus?.layout.buildings?.find(b=>b.portal?.id===task.campus.id)
+ if(door)parentMap={story,door}
+}
+function returnPoint(){
+ const arrival=parentMap?.door.portal.arrival
+ if(arrival&&clear(arrival.x*16,arrival.y*16))return [arrival.x*16,arrival.y*16]
+ return spawn
 }
 function crossPortal(toParent){
  outside=toParent
  setCampus(mapStory().campus.layout)
- const point=toParent?doors[places.indexOf(parentMap.door.id)]:spawn
+ const point=toParent?doors[places.indexOf(parentMap.door.id)]:returnPoint()
  switchRoom(false,false,point)
  savePosition()
 }
@@ -105,7 +148,8 @@ function setCampus(layout=task.campus?.layout){
   const el=document.createElement('button')
   const [u,v,w,h,side]=sites[i]
   el.hidden=true
-  el.textContent=targetName(mapStory(),id);el.onclick=()=>{if(!mission())visit(i)}
+  el.textContent=layout?.buildings?.[i]?.name||targetName(mapStory(),id)
+  el.onclick=()=>{if(!mission())inside?go(...doors[i]):visit(i)}
   el.style.left=(u+w/2)*100/width+'%'
   el.style.top=(v+(layout?h/2:side==='south'?(h-32)/2:h*.16))*100/height+'%'
   if(layout){el.style.maxWidth=w*2+'px';el.style.overflow='hidden';el.style.textOverflow='ellipsis'}
@@ -117,10 +161,16 @@ function drawCustom(){
  ctx.drawImage(background,0,0)
  base.drawEntities(ctx,staff)
  if(!inside)base.drawEntities(ctx,markers)
+ const remote=remoteHere()
+ if(remote?.kind==='zone'){
+  ctx.fillStyle='#ffd34b88';ctx.fillRect(remote.x*16,remote.y*16,16,16)
+  ctx.strokeStyle='#ffdb5b';ctx.lineWidth=2;ctx.strokeRect(remote.x*16,remote.y*16,16,16)
+ }
  if(activeZone?activeZone.twoWay:inside||parentMap&&!outside){
-  ctx.fillStyle='#15514d';ctx.fillRect(spawn[0]-16,spawn[1]-8,32,16)
+  const [a,b]=inside?spawn:returnPoint()
+  ctx.fillStyle='#15514d';ctx.fillRect(a-16,b-8,32,16)
   ctx.fillStyle='#ffde80';ctx.font='bold 10px monospace';ctx.textAlign='center'
-  ctx.fillText(activeZone?'BACK':'EXIT',spawn[0],spawn[1]+3)
+  ctx.fillText(activeZone?'BACK':'EXIT',a,b+3)
  }
 }
 import {arrival} from './arrival.js'
@@ -200,10 +250,26 @@ function switchRoom(value,gate=false,point){
  track()
  updateEntrance()
  rememberPosition()
+ if(!busy&&!dialog.open&&!sequence&&mission()?.remote?.kind==='zone')remoteZone()
 }
 function refreshLabels(){
- labels.forEach((el,i)=>el.hidden=inside||!discovered.has(places[i]))
- $('#xp').textContent=user&&!inside&&(mission()||passed())?discovered.size+'/'+places.length+' found':''
+ const names=activeLayout?.buildingNames
+ labels.forEach((el,i)=>el.hidden=names==='hidden'||(inside&&!names)||names!=='always'&&!discovered.has(discoveryKey(i)))
+ const count=places.filter((_,i)=>discovered.has(discoveryKey(i))).length
+ $('#xp').textContent=user&&!inside&&names!=='hidden'&&names!=='always'&&(mission()||passed())?count+'/'+places.length+' found':''
+}
+function discoveryKey(i){
+ if(!inside&&!outside)return places[i]
+ return JSON.stringify([outside?parentMap.story.campus.id:'',inside,places[i]])
+}
+function discover(i){
+ const id=discoveryKey(i)
+ if(discovered.has(id)||['always','hidden'].includes(activeLayout?.buildingNames))return
+ discovered.add(id)
+ refreshLabels()
+ if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+  labels[i].animate([{background:'#ffcf62',color:'#183934'},{background:'#223839',color:'#fff6d7'}],1600)
+ savePosition()
 }
 function completeTarget(q,building){
  keys.clear();path=[]
@@ -211,7 +277,9 @@ function completeTarget(q,building){
  if(reason)return feedback('Not ready yet',reason)
  const final=q.target===building
  return run(async()=>{
-  await change(final?'enter':'interact',{module:task.code,node:q.id,revision:task.revision,building,choice:q.choices[0].id})
+  const destination=final&&q.remote?remoteHere():undefined
+  if(final&&q.remote&&!destination)return
+  await change(final?'enter':'interact',{module:task.code,node:q.id,revision:task.revision,building,destination,x,y,choice:q.choices[0].id})
   if(final||state.outcome?.status==='failed')return presentOutcome()
   updateInventory()
   const rule=ruleAt(q,building)
@@ -263,8 +331,8 @@ function showMarker(e,scored=false){
   if(await activity(e))showMarker(e,true)
  })
  const q=mission()
- const rule=ruleAt(q,e.id)
- const linked=rule||q?.target===e.id
+ const rule=!inside&&!outside&&ruleAt(q,e.id)
+ const linked=rule||!inside&&!outside&&q?.target===e.id
  const finish=()=>completeTarget(q,e.id)
  if(!e.message&&!e.topics?.length&&!rule&&linked&&!scored)return finish()
  show('<small></small><h2></h2><p></p>')
@@ -300,6 +368,10 @@ function checkZones(){
 function interact(){
  if(busy)return
  const q=mission()
+ const remote=remoteHere()
+ if(remote&&(remote.kind==='npc'&&nearMarker?.id===remote.id||
+  remote.kind==='building'&&!nearMarker&&near>=0&&places[near]===remote.id))
+  return completeTarget(q,'map_remote')
  if(nearMarker)return showMarker(nearMarker)
  if(guide>=0){
   show('<small></small><h2></h2>')
@@ -364,27 +436,33 @@ function enterBuilding(near,q){
  if(!inside){
  if(!background&&near===0)return switchRoom(true)
  show('<small>RECEPTION</small><h2></h2><p></p>')
- $('#body h2').textContent=targetName(mapStory(),places[near])
+ $('#body h2').textContent=activeLayout?.buildingNames==='hidden'?'Entrance':targetName(mapStory(),places[near])
  $('#body p').textContent=q?'You’re looking for '+targetName(task,q.target)+(background?'.':'. Ask the guard for directions.'):'No tasks assigned.'
  button('Back to campus',()=>dialog.close())
  }else switchRoom(false)
 }
 function updateEntrance(){
  if(sequence){enter.hidden=true;return}
- if(parentMap&&!inside&&!outside&&!path.length&&Math.hypot(x-spawn[0],y-spawn[1])<=15){
+ if(activeLayout?.buildingNames==='approach'){
+  for(const [i,b] of (activeLayout.buildings||[]).entries())if(closeToBuilding(b,x/16,y/16))discover(i)
+ }
+ const exitPoint=parentMap&&!inside&&!outside&&!path.length&&
+  [returnPoint(),spawn].find(([a,b])=>Math.hypot(x-a,y-b)<=15)
+ if(exitPoint){
   near=doors.length;guide=-1;nearMarker=null
   enter.hidden=false
   enter.textContent='Exit to '+parentMap.story.campus.layout.name+' [E]'
-  enter.style.left='clamp(100px, '+spawn[0]*100/width+'%, 100% - 100px)'
-  enter.style.top=Math.max(0,spawn[1]-34)*100/height+'%'
+  enter.style.left='clamp(100px, '+exitPoint[0]*100/width+'%, 100% - 100px)'
+  enter.style.top=Math.max(0,exitPoint[1]-34)*100/height+'%'
   return
  }
  if(inside){
   if(background){
+   const remote=remoteHere()
    const exit=!activeZone&&Math.hypot(x-spawn[0],y-spawn[1])<=15
    near=path.length?-1:exit?doors.length:doors.findIndex(([a,b],i)=>{
     const door=activeLayout.buildings[i]
-    return (door.portal||door.interior)&&Math.hypot(x-a,y-b)<=10
+    return (door.portal||door.interior||remote?.kind==='building'&&remote.id===door.id)&&Math.hypot(x-a,y-b)<=10
    })
    nearMarker=near<0&&!path.length?staff.find(e=>Math.hypot(x-e.x,y-e.y)<=18)||inspectMachine(activeLayout,x,y):null
    if(nearMarker){
@@ -396,7 +474,7 @@ function updateEntrance(){
    }
    enter.hidden=near<0
    if(near<0)return
-   enter.textContent=exit?(inside.length===1?'Exit to campus [E]':'Return [E]'):'Enter '+activeLayout.buildings[near].name+' [E]'
+   enter.textContent=exit?(inside.length===1?'Exit to campus [E]':'Return [E]'):activeLayout.buildingNames==='hidden'?'Enter [E]':'Enter '+activeLayout.buildings[near].name+' [E]'
    const [a,b]=exit?spawn:doors[near]
    enter.style.left='clamp(76px, '+a*100/width+'%, 100% - 76px)'
    enter.style.top=Math.max(0,b-34)*100/height+'%'
@@ -433,15 +511,8 @@ function updateEntrance(){
   return
  }
  if(i<0)return
- if(!discovered.has(places[i])){
-  discovered.add(places[i])
-  refreshLabels()
-  if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
-   labels[i].animate([{background:'#ffcf62',color:'#183934'},{background:'#223839',color:'#fff6d7'}],1600)
-  }
-  savePosition()
- }
- enter.textContent='Enter '+targetName(mapStory(),places[i])+' [E]'
+ discover(i)
+ enter.textContent=activeLayout?.buildingNames==='hidden'?'Enter [E]':'Enter '+targetName(mapStory(),places[i])+' [E]'
  enter.style.left='clamp(76px, '+doors[i][0]*100/width+'%, 100% - 76px)'
  enter.style.top=Math.max(12,doors[i][1]-34)*100/height+'%'
 }
@@ -705,7 +776,7 @@ function frame(t){
  else if(moving&&!crossPath(ox,oy)){
   rememberPosition()
   updateEntrance()
-  checkZones()
+  if(!remoteZone())checkZones()
   track()
  }
  if(!background||moving||renderNeeded)base.draw(x,y,-1,t,moving,sequence?drawSequence:background?drawCustom:inside?room:null,markers)
@@ -844,7 +915,7 @@ function editorButton(){
  button('Story editor',()=>run(async()=>{
   const {stories}=await storyRPC('editor')
   const maps=(action,payload)=>account(undefined,{ticket:user.token,action,payload},'game_maps')
-  openEditor(stories,async doc=>(await storyRPC('publish',doc)).stories,()=>run(async()=>{await change("load");start()}),maps,code=>storyRPC('responses',{code}))
+  openEditor(stories,async doc=>(await storyRPC('publish',doc)).stories,()=>run(async()=>{await change("load");start()}),maps,code=>storyRPC('responses',{code}),async()=>(await storyRPC('editor')).stories)
  }))
 }
 const tools=toolbox(show,()=>state.notes,memo=>change('notes',{memo}))
@@ -853,11 +924,12 @@ async function change(action,fields={}){
  const saved=await storyRPC(action,fields)
  if(!player||player!==user)throw Error('Please sign in again.')
  const switching=campusKey(task)!==campusKey(saved.story)||task.code!==saved.story.code
- if(switching)parentMap=await findParent(saved.story,player.token,task)
+ if(switching)parentMap=await findParent(saved.story,player.token,action==='reset'?null:task)
  if(switching)savePosition()
  state=saved
  task=state.story
  if(switching)restoreCampus()
+ await prepareMissionParent()
 }
 const clock=$('#clock')
 function updateClock(){
@@ -928,7 +1000,7 @@ function paint(){
  }
  labels.forEach(el=>el.disabled=!!q)
  if(q){
-  $('#mission small').textContent=task.code+' / ACTIVE MISSION'
+  $('#mission small').textContent=task.code+' / '+(q.remote?q.remote.name+' · '+q.remote.label:'ACTIVE MISSION')
   $('#mission h2').textContent=q.speaker
   $('#mission p').textContent=q.text
  }
@@ -1109,7 +1181,8 @@ function restoreCampus(){
   outside=true
   setCampus(parentMap.story.campus.layout)
  }
- discovered=new Set(places.filter(name=>p?.discovered?.includes(name)||name===state.checkpoint))
+ discovered=new Set(p?.discovered||[])
+ if(places.includes(state.checkpoint))discovered.add(state.checkpoint)
  if(!background&&p?.inside)discovered.add('Cutting')
  const trail=typeof p?.inside==='string'?[p.inside]:p?.inside
  if(background&&Array.isArray(trail)&&trail.length&&trail.length<=25&&Number.isInteger(p.x)&&Number.isInteger(p.y)&&travel(trail,[p.x,p.y]))return
@@ -1161,6 +1234,7 @@ async function loadUser(data){
  sessionStorage.setItem(sessionKey,data.token)
  user=data
  state=saved
+ await prepareMissionParent()
  user.outfit=saved.outfit
  base.wear(saved.outfit)
  if(saved.outfit===null)return chooseOutfit(true)

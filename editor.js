@@ -1,3 +1,4 @@
+import {destinationFields,destinations,matchesRoute} from './cross-map.js'
 import {sequenceEditor,sequenceIssue} from './sequence-editor.js'
 import {activityEffects} from './activity-effects.js'
 import {starts,startPanel,startIssue} from './start-events.js'
@@ -22,7 +23,7 @@ function validate(d){
   if(seen.has(id))return
   const n=d.nodes.find(n=>n.id===id)
   if(!n)throw Error('Choose a target for each connection.')
-  if(n.type==='exploration'&&(!(hasBuilding(d,n.target)||destination(d,n))||!n.speaker.trim()))throw Error('Choose a visible target and mission title for '+id+'.')
+  if(n.type==='exploration'&&(!(n.remote||hasBuilding(d,n.target)||destination(d,n))||!n.speaker.trim()))throw Error('Choose a visible target and mission title for '+id+'.')
   const error=responseIssue(n)
   if(error)throw Error(n.id+' · '+error)
   if(!n.text.trim())throw Error('Enter dialogue for '+id+'.')
@@ -42,7 +43,7 @@ function validate(d){
  const orphan=d.nodes.find(n=>!seen.has(n.id))
  if(orphan)return 'Connect or remove unused node '+orphan.id+'.'
 }
-export function openEditor(stories,publish,exit,maps,submissions){
+export function openEditor(stories,publish,exit,maps,submissions,reloadStories){
  const root=document.createElement('dialog')
  root.id='studio'
  document.body.append(root)
@@ -93,7 +94,28 @@ export function openEditor(stories,publish,exit,maps,submissions){
  })
  btn(bar,'+ Node',()=>add())
  btn(bar,'Map editor',openMap)
- btn(bar,'Map builder',()=>openBuilder(root,maps))
+ btn(bar,'Map builder',()=>openBuilder(root,async(action,payload)=>{
+  const result=await maps(action,payload)
+  if(action==='publish'&&reloadStories){
+   changed=true
+   try{
+    const previous=stories.find(s=>s.code===doc.code)
+    const fresh=await reloadStories()
+    const updated=fresh.find(s=>s.code===doc.code)
+    if(updated&&previous&&updated.revision===doc.revision){
+     if(doc.campus?.id===previous.campus?.id&&doc.campus?.revision===previous.campus?.revision&&
+        doc.campus?.pinned===previous.campus?.pinned)doc.campus=updated.campus
+     for(const n of doc.nodes){
+      if(n.remote&&JSON.stringify(n.remote)===JSON.stringify(previous.nodes.find(a=>a.id===n.id)?.remote))
+       n.remote=updated.nodes.find(a=>a.id===n.id).remote
+     }
+    }
+    stories=fresh
+    render()
+   }catch{message.textContent='Map published. Reopen Story editor to refresh the map list.'}
+  }
+  return result
+ }))
  btn(bar,'Responses',async()=>{
   const modal=el(root,'dialog','','trial')
   modal.onclose=()=>modal.remove()
@@ -152,6 +174,14 @@ export function openEditor(stories,publish,exit,maps,submissions){
    const error=placementError(e,doc.entities,doc.campus?.layout)
    if(error){message.textContent=e.name+' · '+error;return false}
   }
+  for(const {remote:r} of doc.nodes){
+   if(!r)continue
+   if(!destinations(doc,stories).some(a=>a.route.map===r.map&&a.route.revision===r.revision&&matchesRoute(r,a.route.parent,a.route.trail))||
+      (r.kind==='zone'?!Number.isInteger(r.x):!r.id)){
+    message.textContent='Select a reachable destination and target for '+r.name
+    return false
+   }
+  }
   const issue=validate(doc)
   if(issue){message.textContent=issue;return false}
   return true
@@ -168,6 +198,7 @@ export function openEditor(stories,publish,exit,maps,submissions){
   viewport.scrollTo(0,0)
  }
  function setTarget(n,id){
+  delete n.remote
   const entity=doc.entities?.find(e=>e.id===id)
   const label=targetName(doc,id)
   if(n.speaker==='Find '+targetName(doc,n.target)+' Building'||n.speaker===n.autoTitle){
@@ -185,7 +216,7 @@ export function openEditor(stories,publish,exit,maps,submissions){
   modal.onclose=()=>modal.remove()
   modal.showModal()
   el(modal,'h2','Assign campus')
-  el(modal,'p','Choose a published version. Matching building names reconnect automatically. Check all markers and mission targets before publishing the module.')
+  el(modal,'p','Latest published keeps this module up to date. Choose a pinned version to keep a specific layout.')
   function apply(campus){
    const previous=buildingList(doc)
    doc.campus=campus
@@ -209,24 +240,33 @@ export function openEditor(stories,publish,exit,maps,submissions){
   try{
    const list=(await maps('list',{})).maps.filter(m=>m.published)
    if(!list.length)el(box,'p','Publish a layout in Map builder first.')
-   const versionButton=(m,v,parent)=>btn(parent,m.name+' · v'+v,async()=>{
+   const versionButton=(m,v,parent,pinned=false)=>btn(parent,m.name+(pinned?' · Pin v':' · Latest v')+v,async()=>{
     modal.inert=true
     try{
-     const rec=await maps('version',{id:m.id,version:v})
-     if(modal.open)apply({id:m.id,revision:v,layout:rec.layout})
+     const rec=await maps('version',{id:m.id,version:v,resolveLinks:true})
+     const links={}
+     const queue=[rec.layout]
+     for(const layout of queue){
+      for(const {portal:p} of [...layout.buildings||[],...layout.zonePortals||[]]){
+       if(!p||links[p.id+':'+p.revision])continue
+       const child=await maps('version',{id:p.id,version:p.revision,resolveLinks:true})
+       links[p.id+':'+p.revision]=child.layout
+       queue.push(child.layout)
+      }
+     }
+     if(modal.open)apply({id:m.id,revision:v,pinned,layout:rec.layout,destinations:links})
     }catch(err){el(box,'p',err.message)}finally{modal.inert=false}
    })
    for(const m of list){
     const row=div(box,'')
     versionButton(m,m.published,row)
-    if(m.published>1){
-     const older=btn(row,'Earlier versions',async()=>{
+    {
+     const older=btn(row,'Pin a version',async()=>{
       older.disabled=true
       try{
        const {versions}=await maps('open',{id:m.id})
        older.remove()
-       for(const v of versions)if(v<m.published)versionButton(m,v,row)
-       if(versions.length===1)el(row,'p','No earlier published version.')
+       for(const v of versions)versionButton(m,v,row,true)
       }catch(err){older.disabled=false;el(row,'p',err.message)}
      })
     }
@@ -237,7 +277,7 @@ export function openEditor(stories,publish,exit,maps,submissions){
   const n=doc.nodes.find(n=>n.id===selected)
   editMap(root,doc,n,(entities,target)=>{
    doc.entities=entities
-   if(target)setTarget(n,target)
+   if(target&&target!==n.target)setTarget(n,target)
    dirty=true;message.textContent='Map updated in draft · Publish to save the module.'
    render()
   },maps,null,saved=>{
@@ -254,7 +294,7 @@ export function openEditor(stories,publish,exit,maps,submissions){
   meta.replaceChildren()
   field(meta,'Module',doc.code,v=>doc.code=v.trim().toUpperCase()).disabled=!!doc.revision
   field(meta,'Title',doc.title,v=>doc.title=v)
-  const assign=btn(meta,doc.campus?doc.campus.layout.name+' · v'+doc.campus.revision:'Default campus',chooseCampus)
+  const assign=btn(meta,doc.campus?doc.campus.layout.name+(doc.campus.pinned?' · Pinned v':' · Latest v')+doc.campus.revision:'Default campus',chooseCampus)
   assign.setAttribute('aria-label','Assign campus')
   field(meta,'Location',doc.location,v=>doc.location=v)
   field(meta,'Start node',doc.start,v=>doc.start=v,doc.nodes.filter(n=>['question','dialogue'].includes(n.type)).map(n=>n.id))
@@ -359,7 +399,7 @@ export function openEditor(stories,publish,exit,maps,submissions){
   }
   btn(box,'+ Interaction rule',()=>{
    const ids=options.map(o=>Array.isArray(o)?o[0]:o)
-   const target=[n.target,...ids].find(id=>!n.rules?.some(r=>r.target===id))
+   const target=(n.remote?ids:[n.target,...ids]).find(id=>!n.rules?.some(r=>r.target===id))
    if(!target||n.rules?.length>=32)return message.textContent='No more targets available for this mission.'
    ;(n.rules??=[]).push({target,label:'Visit '+targetName(doc,target),required:true,need:'',give:'',blocked:''})
    refresh();side.scrollTop=side.scrollHeight
@@ -380,6 +420,7 @@ export function openEditor(stories,publish,exit,maps,submissions){
   field(pair,'Type',n.response?.kind||n.type,v=>{
    delete n.response
    n.type=v;n.nextModule=''
+   delete n.remote
    delete n.target
    delete n.rules
    if(responseTypes[v])configureResponse(n,v,newChoice)
@@ -393,7 +434,8 @@ export function openEditor(stories,publish,exit,maps,submissions){
    render()
   },[...(n.id===doc.start?kinds.slice(0,2):kinds),...Object.entries(responseTypes)])
   const mission=n.type==='exploration'
-  if(mission){
+  if(mission&&!destinationFields({side,doc,n,stories,field,el,btn,
+   refresh:()=>{dirty=true;inspect()},local:()=>{setTarget(n,buildingList(doc)[0]?.id||'');inspect()}})){
    if(!hasBuilding(doc,n.target)&&!destination(doc,n))el(side,'p','Missing target. Choose a building or marker on this campus.')
    field(side,'Mission target',n.target,v=>{setTarget(n,v);inspect()},[...buildingList(doc).map(b=>[b.id,b.name]),...visibleEntities(doc,n.id).map(e=>[e.id,e.name])])
    btn(side,'Pick on map',openMap)
@@ -478,7 +520,7 @@ export function openEditor(stories,publish,exit,maps,submissions){
    el(modal,'p',r?.reply||n.text)
    if(progress.inventory.length)el(modal,'p','Inventory · '+progress.inventory.join(', '))
    if(!r||r.status==='active'){
-    const entity=destination(doc,n)
+    const entity=n.remote?{name:n.remote.label+' · '+n.remote.name}:destination(doc,n)
     if(notice)el(modal,'p',notice)
     if(r)for(const item of carried)if(!progress.inventory.includes(item)){
      btn(modal,'Simulate carrying '+item,()=>{progress.inventory.push(item);play(r)})

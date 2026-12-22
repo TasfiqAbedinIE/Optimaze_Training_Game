@@ -1,10 +1,11 @@
+import {garden,office as officeItems} from '../items.js'
 import {PGlite} from '@electric-sql/pglite'
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
 const db=new PGlite()
 try{
 await db.exec("create role anon; create role authenticated; create schema extensions; create function extensions.digest(text,text) returns bytea language sql as 'select sha256(convert_to($1,''UTF8''))'")
-for(const f of ['schema','gameplay','questions','branching','timing','clock','missions','accounts-only','map-editor','interactions','map-builder','buildings','interiors','portals','camera-characters','map-version-deletion','equipment','responses','start-events','attributes','player-history','attribute-scale','zone-portals','activity-attributes','sequences','character-library']){
+for(const f of ['schema','gameplay','questions','branching','timing','clock','missions','accounts-only','map-editor','interactions','map-builder','buildings','interiors','portals','camera-characters','map-version-deletion','equipment','responses','start-events','attributes','player-history','attribute-scale','zone-portals','activity-attributes','sequences','character-library','cross-map']){
  console.log(f)
  await db.exec(fs.readFileSync(f+'.sql','utf8'))
 }
@@ -163,6 +164,22 @@ const assigned=(await call('play')).campus
 assert.deepEqual(assigned.layout,connected)
 assert.deepEqual(assigned.destinations[id+':1'],terrain)
 assert.deepEqual(assigned.destinations[dest.id+':1'],linked(portal))
+const routeDoc=(await call('editor')).stories.find(s=>s.code==='D1M1')
+const remoteNode=routeDoc.nodes.find(n=>n.id===node.id)
+remoteNode.target='map_remote'
+remoteNode.rules=[]
+const remote=remoteNode.remote={map:dest.id,revision:1,parent:'',trail:[office.id],name:'Workshop',kind:'building',id:office.id,label:'HR'}
+remote.trail=['missing']
+await assert.rejects(call('publish',routeDoc))
+remote.trail=[office.id]
+await call('publish',routeDoc)
+r=await call('reset')
+r=await answer();r=await answer();r=await answer()
+assert.deepEqual(r.story.nodes.find(n=>n.id===remoteNode.id).remote,remote)
+assert.ok((await answer('a1','enter','map_remote')).error)
+const reach={module:'D1M1',revision:r.story.revision,node:r.outcome.node,choice:'a1',building:'map_remote',destination:remote,x:56,y:92}
+assert.ok((await call('enter',{...reach,x:5})).error)
+assert.equal((await call('enter',reach)).outcome.status,'passed')
 const quizDoc=(await call('editor')).stories.find(s=>s.code==='D1M1')
 const choice=(next,i=1)=>({id:'a'+i,answer:'Next',effects:{Respect:0,Communication:0,Integrity:0,Patience:0,Responsibility:0},conditions:{},delaySeconds:0,next})
 const field=(format,options=[])=>({format,options,label:format,required:true})
@@ -293,6 +310,67 @@ assert.equal(actor.name,'Ms. Farzana')
 assert.equal(actor.message,'Local map conversation')
 await assert.rejects(db.query('select * from game_private.character_library'))
 await assert.rejects(maps('save',{layout:{...terrain,characters:[{...shared,profileId:'missing'}]}}))
+// A module running in an office can target a point on its parent campus.
+const parent=(await call('editor')).stories.find(s=>s.code==='D1M2')
+parent.campus={id:campus.id,revision:1}
+parent.entities=[]
+parent.nodes=[{id:'hello',type:'dialogue',speaker:'HR',text:'Welcome',choices:[choice('end')]},{id:'end',type:'complete',speaker:'HR',text:'Done',choices:[]}]
+parent.start='hello'
+parent.startEvent={kind:'auto'}
+await call('publish',parent)
+const source=(await call('editor')).stories.find(s=>s.code==='D1M1')
+source.sequence=[]
+source.startEvent={kind:'auto'}
+source.campus={id:dest.id,revision:1}
+source.entities=[]
+source.start='hello'
+const mark={parent:'D1M2',map:campus.id,revision:1,trail:[],name:'Workshop',kind:'zone',label:'Zone',id:'',x:6,y:6}
+source.nodes=[{...parent.nodes[0],choices:[choice('go')]},{id:'go',type:'exploration',speaker:'Travel',text:'Exit',target:'map_remote',remote:mark,choices:[choice('end')]},parent.nodes[1]]
+await call('publish',source)
+r=await call('reset')
+r=await answer()
+const arrive={...reach,node:'go',revision:r.story.revision,destination:mark,x:104,y:104}
+assert.ok((await call('enter',{...arrive,y:16})).error)
+assert.equal((await call('enter',arrive)).outcome.status,'passed')
+await maps('save',{id:campus.id,revision:2,layout:connected})
+await maps('publish',{id:campus.id,revision:3})
+await db.exec('reset role')
+await db.exec(fs.readFileSync('live-maps.sql','utf8'))
+await db.exec(fs.readFileSync('item-library.sql','utf8'))
+await db.exec('set role anon')
+const currentCampus=async()=> (await call('play',{code:'D1M2'})).campus
+assert.equal((await currentCampus()).revision,3)
+assert.equal((await call('play')).nodes.find(n=>n.id==='go').remote.revision,3)
+assert.equal((await currentCampus()).destinations[dest.id+':1'].buildings[0].portal.revision,3)
+await maps('save',{id:dest.id,revision:2,layout:{...linked(portal),name:'New floor'}})
+assert.equal((await currentCampus()).layout.buildings[0].portal.revision,1)
+assert.equal((await maps('publish',{id:dest.id,revision:3})).published,3)
+assert.equal((await currentCampus()).layout.buildings[0].portal.revision,3)
+assert.equal((await call('play')).campus.revision,3)
+assert.equal((await maps('version',{id:campus.id,version:3})).layout.buildings[0].portal.revision,1)
+await maps('save',{id:dest.id,revision:3,layout:{...linked(portal),spawn:{x:6,y:6},tiles:'g'.repeat(56)+'wwgggggg'}})
+assert.match((await maps('publish',{id:dest.id,revision:4})).error,/not published/)
+assert.equal((await maps('open',{id:dest.id})).published,3)
+const fixed=(await call('editor')).stories.find(s=>s.code==='D1M1')
+fixed.campus.pinned=true
+await call('publish',fixed)
+const fork=await maps('save',{layout:{...pathMap,zonePortals:[{...gate,x:5,y:6}],buildings:[{...office,portal:{...portal,pinned:true}}]}})
+assert.equal((await maps('open',{id:fork.id})).layout.buildings[0].portal.revision,1)
+assert.equal((await maps('open',{id:fork.id})).layout.zonePortals[0].portal.revision,3)
+await maps('save',{id:dest.id,revision:4,layout:linked(portal)})
+assert.equal((await maps('publish',{id:dest.id,revision:5})).published,5)
+assert.equal((await call('play')).campus.revision,3)
+assert.equal((await currentCampus()).layout.buildings[0].portal.revision,5)
+const props=Object.keys({...garden,...officeItems}).map((type,i)=>({type,x:i%8+.5,y:Math.floor(i/8)+.5}))
+assert.equal(props.length,32)
+for(const buildingNames of ['approach','always','hidden']){
+ const draft=await maps('save',{layout:{...officeMap,buildingNames,props}})
+ const published=await maps('publish',{id:draft.id,revision:1})
+ assert.equal(published.layout.buildingNames,buildingNames)
+ assert.deepEqual(published.layout.props,props)
+}
+await assert.rejects(maps('save',{layout:{...terrain,buildingNames:'bad'}}))
+await assert.rejects(maps('save',{layout:{...terrain,props:[{type:'unlisted',x:1,y:1}]}}))
 await db.exec('reset role')
 console.log('passed')
 }catch(e){console.error(e.message,e.where,e.detail);process.exitCode=1}

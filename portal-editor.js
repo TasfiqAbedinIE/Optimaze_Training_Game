@@ -40,7 +40,7 @@ export function portalEditor(root,rpc,source,building,apply){
   $('#zoneDirection').value=saved?.twoWay===false?'out':'both'
   $('#zoneFade').value=String(saved?.fade??500)
  }
- let layout,arrival,background,request=0
+ let layout,arrival,background,request=0,revision
  $('#portalTitle').textContent=building.name+' · Portal editor'
  $('#cancelPortal').onclick=()=>modal.close()
  $('#unlink').hidden=!saved
@@ -63,16 +63,18 @@ export function portalEditor(root,rpc,source,building,apply){
   status.textContent='Loading published maps…';$('#arrivalText').textContent=''
   return ++request
  }
- async function select(latest){
+ async function select(value){
   const round=loading()
   try{
-   const id=map.value,v=Number(latest||version.value)
+   const id=map.value,follow=value==='latest'
+   const v=follow?choices.find(m=>m.id===id).published:Number(value)
    const rec=await rpc('version',{id,version:v})
    if(round!==request)return
-   version.replaceChildren(...rec.versions.map(n=>new Option('Version '+n,n)))
-   version.value=String(v);version.disabled=false
+   revision=v
+   version.replaceChildren(new Option('Latest published · v'+rec.published,'latest'),...rec.versions.map(n=>new Option('Pin version '+n,n)))
+   version.value=String(value);version.disabled=false
    layout=rec.layout
-   arrival=saved?.id===id&&saved.revision===v?saved.arrival:spawnPoint(layout)
+   arrival=saved?.id===id?saved.arrival:spawnPoint(layout)
    canvas.width=layout.width*16;canvas.height=layout.height*16;canvas.hidden=false
    background=campusCanvas(layout,()=>{if(round===request)draw()})
    $('#useStart').disabled=false
@@ -89,20 +91,21 @@ export function portalEditor(root,rpc,source,building,apply){
  link.onclick=()=>{
   if(!layout||arrivalIssue(layout,arrival))return
   if(building.interior&&!confirm('Replace this embedded interior with the map link? Undo restores the interior.'))return
-  apply({id:map.value,revision:Number(version.value),arrival,name:layout.name,...(zone?{
+  apply({id:map.value,revision,pinned:version.value!=='latest',arrival,name:layout.name,...(zone?{
    twoWay:$('#zoneDirection').value==='both',fade:Number($('#zoneFade').value)
   }:{})})
   modal.close()
  }
  modal.showModal()
  loading();version.disabled=true
+ let choices
  rpc('list',{}).then(({maps})=>{
-  const choices=maps.filter(m=>m.published&&m.id!==source)
+  choices=maps.filter(m=>m.published&&m.id!==source)
   if(!choices.length){status.textContent='Publish a different map first. Open the destination in Map builder and choose Publish map.';return}
   map.replaceChildren(...choices.map(m=>new Option(m.name,m.id)))
   if(saved&&choices.some(m=>m.id===saved.id))map.value=saved.id
-  map.onchange=()=>{version.disabled=true;select(choices.find(m=>m.id===map.value).published)}
-  version.onchange=()=>select()
-  select(saved?.id===map.value?saved.revision:choices[0].published)
+  map.onchange=()=>{version.disabled=true;select('latest')}
+  version.onchange=()=>select(version.value)
+  select(saved?.id===map.value&&saved.pinned?saved.revision:'latest')
  }).catch(e=>status.textContent=e.message)
 }

@@ -101,7 +101,11 @@ export function campus(d){
  }
  return {width,height,doors,sites,places:buildings.map(b=>b.id),guides:[],spawn:[spawn.x*unit,spawn.y*unit],clear,route}
 }
-export function drawBuildings(ctx,d,{size,left,top,selected,editing=false,collision=false}){
+export function closeToBuilding(b,x,y){
+ const dx=Math.max(b.x-x,0,x-b.x-b.w),dy=Math.max(b.y-y,0,y-b.y-b.h)
+ return Math.hypot(dx,dy)<=1.5
+}
+export function drawBuildings(ctx,d,{size,left,top,selected,editing=false,collision=false,preview}){
  const ink='#203638'
  for(const b of d.buildings||[]){
   const w=b.w*unit,h=b.h*unit
@@ -143,6 +147,8 @@ export function drawBuildings(ctx,d,{size,left,top,selected,editing=false,collis
   if(editing){
    const [a,c]=entrance(b)
    box((a-b.x)*unit-4,(c-b.y)*unit-4,8,8,'#ffdf86')
+  }
+  if(editing||preview&&(d.buildingNames==='always'||preview.seen?.has(b))){
    ctx.font='bold 11px system-ui';ctx.textAlign='center'
    const len=Math.min(w-6,ctx.measureText(b.name).width+10)
    rect((w-len)/2,h/2-8,len,16,'#14332ded')

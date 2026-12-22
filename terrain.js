@@ -1,9 +1,10 @@
 import {drawZones} from './zone-portals.js'
+import {garden,office,itemArt} from './items.js'
 import {drawEquipment} from './equipment.js'
 import {fixtures,detail,solid} from './interiors.js'
 import {drawBuildings} from './buildings.js'
 export const surfaces={g:'Grass',s:'Soil',c:'Concrete',r:'Road',p:'Path',w:'Water',a:'Sand',f:'Floor tile',b:'Wood'}
-export const builtins={tree:'Tree',crate:'Crate',lamp:'Lamp'}
+export const builtins={tree:'Tree',crate:'Crate',lamp:'Lamp',...garden,...office}
 export const blankMap=()=>({format:1,name:'Untitled campus',width:60,height:36,meters:1,tiles:'g'.repeat(2160),props:[],assets:[]})
 export const metric=n=>Number(n.toFixed(2))+' m'
 export function campusCanvas(layout,onReady){
@@ -78,7 +79,7 @@ export function artwork(){
   r(ink,3,29,10,3);r(ink,6,7,4,23);r('#819999',7,9,1,20);r(ink,2,2,12,10)
   r(ink,5,0,6,2);r(sun,4,4,8,6);r('#fffacf',5,4,5,4)
  })
- return art
+ return Object.assign(art,itemArt(sprite))
 }
 // Render only visible tiles, independent of the configured campus size.
 export function renderTerrain(ctx,d,art,view){

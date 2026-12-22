@@ -13,7 +13,7 @@ export function advance(story,previous,choiceId,building){
  let failed=false,delay=0
  const seen=new Set()
  while(choiceId||node.type==='condition'){
-  if(node.type==='exploration'&&(node.target!==building||!hasBuilding(story,building)&&!destination(story,node)))throw Error('Reach the mission target first.')
+  if(node.type==='exploration'&&(node.target!==building||!node.remote&&!hasBuilding(story,building)&&!destination(story,node)))throw Error('Reach the mission target first.')
   if(seen.has(node.id))throw Error('Loop in dialogue')
   seen.add(node.id)
   const c=node.choices.find(c=>(node.type==='condition'||c.id===choiceId)&&available(c,scores))

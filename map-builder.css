@@ -66,3 +66,17 @@
 #studio #builder #picker #equipment button{gap:0;padding:8px;align-content:center}
 #studio #builder #findStation[hidden]{display:none}
 #studio #builder #findStation select{max-width:100%}
+
+/* Keep the item filters visible while browsing the sprite library. */
+#studio #builder #picker:has(#props:not([hidden])){width:min(760px,95vw);max-height:86dvh}
+#studio #builder #picker #itemFilter:not([hidden]){display:grid;grid-template-columns:1.5fr 1fr;gap:10px;align-items:center;position:sticky;top:-18px;background:#f6f5ed;padding:8px 0;z-index:2}
+#studio #builder #itemFilter :is(input,select){margin:0;min-width:0;width:100%;height:40px}
+#studio #builder #picker #props:not([hidden]){display:block}
+#studio #builder #props [data-group]:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:7px}
+#studio #builder #props h3{grid-column:1/-1;margin:16px 0 3px;font:700 14px system-ui;color:#24594f}
+#studio #builder #picker #props button:not([hidden]){display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;text-align:center;min-height:92px;background:#fffef8;border:1px solid #c5d2c5;box-shadow:0 2px #d7dfd3;font:600 13px system-ui;color:#183934}
+#studio #builder #picker #props button:is(:hover,:focus-visible,[aria-pressed=true]){background:#ffdf94;border-color:#a66924}
+#studio #builder #picker #props canvas{width:50px;height:50px;pointer-events:none}
+#studio #builder #picker #props [hidden]{display:none!important}
+#studio #builder #props.noItems:after{content:'No matching items. Try another name or category.';display:block;padding:22px 0}
+@media(max-width:520px){#studio #builder #props [data-group]:not([hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}}

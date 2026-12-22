@@ -127,4 +127,29 @@ try{
  await p.getByLabel('Type',{exact:true}).selectOption('complete')
  assert.equal(await p.locator('.card').count(),2)
  await click('Close editor')
+ const layout={assets:[],props:[],width:32,height:22,tiles:'g'.repeat(704),spawn:{x:10,y:17},buildings:[],name:'Office'}
+ const hrDoor={id:'hr',name:'HR',x:6,y:5,w:7,h:5,side:'south',roof:'#357798',wall:'#ffeecc',portal:{id:'office',revision:1,arrival:layout.spawn}}
+ const factory={nodes:[],code:'D1M8',title:'Factory',campus:{id:'factory',revision:2,layout:{...layout,name:'Factory Map-1',buildings:[hrDoor,{...hrDoor,id:'sew',name:'Sewing',x:15,portal:undefined}]}}}
+ story.campus={id:'office',revision:1,layout}
+ story.entities=[]
+ story.nodes.at(-1).rules=[]
+ await p.route('**/rpc/game_story',r=>{
+  const {action,payload}=r.request().postDataJSON()
+  if(action==='publish')story={...payload,revision:3}
+  return r.fulfill({json:{stories:[story,factory],story,editor:true,notes:''}})
+ })
+ await p.reload()
+ await p.click('#skip')
+ await click('Story editor')
+ await p.locator('.card.exploration').click()
+ await p.getByLabel('Destination map',{exact:true}).selectOption({index:1})
+ await p.getByLabel('Destination type').selectOption('zone')
+ await p.getByLabel('Choose destination tile').click()
+ await p.getByText(/Selected tile/).waitFor()
+ await p.getByLabel('Destination type').selectOption('building')
+ await p.getByLabel('Mission target').selectOption('sew')
+ await click('Publish')
+ await p.getByText(/Published · Revision 3/).waitFor()
+ assert.equal(story.nodes.at(-1).remote.parent,'D1M8')
+ assert.equal(story.nodes.at(-1).remote.id,'sew')
 }finally{await browser.close();await server.close()}

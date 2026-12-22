@@ -26,6 +26,11 @@ const click=s=>p.getByRole('button',{name:s,exact:true}).click()
   if(action==='play')return route.fulfill({json:payload.code===hr.code?hr:gate})
   if(action==='history')return route.fulfill({json:{played}})
   if(action==='reset')played=[]
+  if(action==='sequence'){
+   assert.equal(saved.story.sequence[payload.step].kind,'next')
+   saved.story={...hr,code:'D1M3',startEvent:{kind:'auto'},sequence:[]}
+   saved.outcome=advance(saved.story,saved.outcome)
+  }
   if(action==='interact'||action==='enter'&&saved.inventory){
    const node=saved.story.nodes.find(n=>n.id===saved.outcome.node)
    assert.equal(simulate(node,payload.building,saved),'')
@@ -39,7 +44,10 @@ const click=s=>p.getByRole('button',{name:s,exact:true}).click()
   if(action==='reset')saved={story:gate,startedAt:Date.now(),notes:saved.notes}
   const {code,title}=saved.story
   if(!played.some(m=>m.code===code))played.push({code,title,topics:[]})
-  if(action==='topic')played.at(-1).topics.push(payload.question)
+  if(action==='topic'){
+   played.at(-1).topics.push(payload.question)
+   return route.fulfill({json:{saved:true,outcome:saved.outcome}})
+  }
   return route.fulfill({json:saved})
  })
  await p.clock.install()
@@ -221,7 +229,7 @@ const click=s=>p.getByRole('button',{name:s,exact:true}).click()
  await p.getByText('Module complete').waitFor()
  assert.equal(saved.outcome.status,'passed')
  const layout={assets:[],props:[],width:32,height:22,tiles:'g'.repeat(704),spawn:{x:10,y:17},buildings:[]}
- const door={id:'hr',name:'HR',x:6,y:5,w:7,h:5,side:'south',roof:'#357798',wall:'#ffeecc',portal:{id:'office',revision:7,arrival:layout.spawn}}
+ const door={id:'hr',name:'HR',x:6,y:5,w:7,h:5,side:'south',roof:'#357798',wall:'#ffeecc',portal:{id:'office',revision:7,arrival:{x:10,y:16}}}
  gate.campus={id:'factory',revision:5,layout:{...layout,name:'Factory Map-1',buildings:[door]}}
  hr.campus={id:'office',revision:9,layout:{...layout,name:'Office - HR'}}
  hr.startEvent={after:gate.code,kind:'npc',target:'staff'}
@@ -235,5 +243,84 @@ const click=s=>p.getByRole('button',{name:s,exact:true}).click()
  await p.getByLabel('Office - HR',{exact:true}).waitFor()
  await p.getByText('Exit to Factory Map-1 [E]').waitFor()
  assert.equal(saved.pendingStart,true)
+ // HR's completion sequence starts an automatic module on the same map.
+ hr.sequence=[{kind:'next',code:'D1M3'}]
+ saved.pendingStart=false
+ saved.outcome=advance(hr)
+ await p.reload()
+ await click('Sign the register')
+ await click('Continue')
+ await click('Sign the register')
+ await p.getByRole('heading',{name:'Module complete'}).waitFor()
+ await p.click('#close')
+ assert.equal(saved.outcome.module,'D1M3')
+ await click('Exit to Factory Map-1 [E]')
+ await p.getByText('Enter HR [E]').waitFor()
+ await p.reload()
+ await click('Enter HR [E]')
+ await p.getByText('Exit to Factory Map-1 [E]').waitFor()
+ await p.click('#account')
+ await click('Sign out')
+ await p.waitForSelector('#auth')
+ await p.evaluate(()=>localStorage.clear())
+ await p.reload()
+ await p.fill('[name=mail]','player@example.invalid')
+ await p.fill('[name=pw]','test1234')
+ await p.click('#auth [type=submit]')
+ await click('Exit to Factory Map-1 [E]')
+ await p.getByLabel('Factory Map-1',{exact:true}).waitFor()
+ assert.equal(saved.outcome.status,'passed')
+ assert.equal(saved.outcome.module,'D1M3')
+ // Start inside HR, leave through the existing return door, and find Sewing.
+ const sewing={...door,id:'sew',name:'Sewing',x:13,portal:undefined}
+ gate.campus.layout.buildings.push(sewing)
+ gate.campus.layout.buildingNames='approach'
+ const remote={map:'factory',revision:5,parent:gate.code,trail:[],kind:'building',id:'sew',name:'Factory Map-1',label:'Sewing'}
+ const trip={...hr.nodes[0],id:'trip',type:'exploration',speaker:'Find Sewing',text:'Go to Sewing.',target:'map_remote',remote}
+ const tripStory={...saved.story,nodes:[trip,hr.nodes[1]],start:'trip'}
+ saved={story:tripStory,outcome:advance(tripStory),startedAt:Date.now(),inventory:[],completed:[]}
+ await p.reload()
+ await click('Exit to Factory Map-1 [E]')
+ await p.getByText('Enter HR [E]').waitFor()
+ const label=name=>p.locator('#world').getByRole('button',{name,exact:true})
+ await label('HR').waitFor()
+ assert.equal(await label('Sewing').isVisible(),false)
+ await p.reload()
+ await p.getByText('Enter HR [E]').waitFor()
+ await label('HR').waitFor()
+ await p.clock.pauseAt(new Date(await p.evaluate(()=>Date.now()+1500)))
+ await walk('d',560)
+ await p.clock.resume()
+ await label('Sewing').waitFor()
+ await click('Enter Sewing [E]')
+ await p.getByRole('heading',{name:'Module complete'}).waitFor()
+ assert.equal(saved.outcome.module,'D1M3')
+ assert.equal(saved.outcome.status,'passed')
+ gate.campus.layout.buildingNames='hidden'
+ await p.reload()
+ await p.getByText('Enter [E]',{exact:true}).waitFor()
+ assert.equal(await label('Sewing').isVisible(),false)
+ gate.campus.layout.buildingNames='always'
+ await p.reload()
+ await label('Sewing').waitFor()
+ await label('HR').waitFor()
+ // Follow a zone portal to another published floor, then use a marked tile.
+ const floor={...layout,name:'Workshop',characters:[{id:'guide',type:'npc',name:'Guide',x:208,y:280,role:'Employee'}]}
+ tripStory.campus.destinations={'floor:1':floor}
+ tripStory.campus.layout.zonePortals=[{id:'passage',x:12,y:16,w:1,h:2,portal:{id:'floor',revision:1,arrival:{x:10.5,y:17.5},twoWay:true}}]
+ for(const kind of ['zone','npc']){
+  trip.remote={map:'floor',revision:1,parent:'',trail:['passage'],kind,id:'guide',name:'Workshop',label:'Guide',x:12,y:17}
+  saved={story:tripStory,outcome:advance(tripStory),startedAt:Date.now(),inventory:[],completed:[]}
+  await p.reload()
+  await p.getByText('Exit to Factory Map-1 [E]').waitFor()
+  await p.clock.pauseAt(new Date(await p.evaluate(()=>Date.now()+1500)))
+  await walk('d',200)
+  await p.getByLabel('Workshop',{exact:true}).waitFor()
+  await walk('d',144)
+  await p.clock.resume()
+  if(kind==='npc')await click('Talk to Guide [E]')
+  await p.getByRole('heading',{name:'Module complete'}).waitFor()
+  assert.equal(saved.outcome.module,'D1M3')
+ }
 }
 }finally{await browser.close();await server.close()}

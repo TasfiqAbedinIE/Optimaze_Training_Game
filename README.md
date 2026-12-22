@@ -84,7 +84,7 @@ Apply buildings.sql once after map-builder.sql. Existing modules continue to use
 1. Choose **Office**, **Factory** or **Warehouse** under Buildings. Click **+ Place building**, then the center of the footprint. **Move** selects and drags buildings. With snapping off, buildings move in quarter-tile increments.
 2. In **Building properties**, choose a unique name, width and depth in tiles, wall and roof colors, and the entrance side. Use **Rotate 90°** to turn the footprint and doorway clockwise. Duplicate places another copy with its own ID. Up to 60 buildings are supported. Leave one tile clear around buildings and extra space in front of each door. The minimum footprint is 3 × 3 tiles.
 3. **Set player start** places a blue dot on open ground. Without a custom start the player begins near the bottom left. **Show collision** outlines blocked footprints. Test walking in **Walk preview**. Doors show their names on approach. Building interiors are not part of this phase.
-4. **Publish map** saves an immutable snapshot. Close the builder. In Story editor click **Default campus** or the current map name beside Location. Select a published version. **Use default campus** switches back. Publishing a newer layout never moves an already assigned module.
+4. **Publish map** saves an immutable snapshot. Close the builder. In Story editor click **Default campus** or the current map name beside Location. Select a published version. **Use default campus** switches back. Choose Latest to follow new publications or Pin a version to keep a specific snapshot.
 5. Check each exploration card and interaction rule. Building targets reconnect by stable ID or matching name. Use **Pick on map** for unmatched targets. Reposition any old markers outside buildings and inside the new boundaries. The original guard, signs and cutting room belong to the default campus. Use characters and signs in Map editor for custom directions.
 6. Publish the module separately. Press E at an entrance to trigger its assigned mission or rule. Assign the same map version to linked modules to keep the same location. Local position and discovered labels are scoped by player, run and campus version.
 
@@ -94,7 +94,7 @@ The local integration test in .mission-test/builder.mjs creates a test layout, p
 
 Apply interiors.sql after buildings.sql. The private validators accept floor plans embedded in map snapshots. Existing versions stay unchanged.
 
-Open Map builder. Use Tools → Move to select a building, then Edit interior or Use HR floor plan. The HR preset follows Map/HR_map.png at an approximate scale. Each building has one floor with a shared entrance and exit. Subdivide it with walls and paint doorways through them. Set entrance / exit places the blue marker. Use Walk preview to check routes. Apply interior, save the campus draft, publish and assign the new version in Story editor.
+Open Map builder. Use Tools → Move to select a building, then Edit interior or Use HR floor plan. The HR preset follows Map/HR_map.png at an approximate scale. Each building has one floor with a shared entrance and exit. Subdivide it with walls and paint doorways through them. Set entrance / exit places the blue marker. Use Walk preview to check routes. Apply interior, save the campus draft and publish the map.
 
 Terrain includes water, wood, floor tile and sand. Items includes solid furniture and walls, walkable doorways and decorative props. Paint floor over solid tiles to erase them. Use Move or Remove prop for decorations. Import PNG adds a decorative sprite to the current layout, scaled to at most 64 pixels per side. Each layout has 16 upload slots and the campus and interiors share the overall save limit.
 
@@ -107,7 +107,7 @@ Apply portals.sql after interiors.sql with the story owner provisioned. Factory 
 1. Open an independent destination such as Office - HR. Set its player start and publish the map.
 2. Open Factory Map-1. Select Tools → Move and click HR. Choose Portal editor, a published map and a version. Click a walkable tile in the preview or use the player start. Link map replaces an embedded interior after confirmation.
 3. Use Walk preview. Press E at HR to enter and E at the marked return point to go back. An onward building can link to another map. Mission credit is evaluated on return to the root campus.
-4. Publish the factory and assign that version in Story editor. Check mission markers before publishing the module. Each link pins a destination revision. Update the link and republish its parent to adopt a later version.
+4. Publish the factory and assign that version in Story editor. Check mission markers before publishing the module. Links follow the latest publication unless pinned.
 
 Destinations are resolved server-side from the owner's immutable versions, limited to 24 distinct linked snapshots and 3.5 MB of linked layouts per root. The portal editor supports two-way building entrances. Each destination has one return point per incoming link.
 
@@ -115,7 +115,7 @@ Destinations are resolved server-side from the owner's immutable versions, limit
 
 Apply camera-characters.sql after portals.sql. Existing layouts use Fill screen with centered tracking. In Map builder → Display & camera, choose Fill screen, Fit entire map or Fixed zoom. Center or scroll near the edges when the map exceeds the viewport. Configure embedded rooms separately, then Apply interior. Use Walk preview to test. The header full-screen button is available where supported by the browser.
 
-In Map editor, the module view edits mission elements and targets. Select a saved draft from Edit map to place permanent staff on that map, including portal destinations. Choose + Character, click walkable ground, set a role and edit dialogue. Save map draft, publish the layout in Map builder and update assignments or incoming portals to the new version. Role options are Operator, Guard, Storeman, Manager, Employee and Supervisor. Permanent staff are for conversations. Use module characters for mission rules.
+In Map editor, the module view edits mission elements and targets. Select a saved draft from Edit map to place permanent staff on that map, including portal destinations. Choose + Character, click walkable ground, set a role and edit dialogue. Save the draft and publish the layout in Map builder. Role options are Operator, Guard, Storeman, Manager, Employee and Supervisor. Permanent staff are for conversations. Use module characters for mission rules.
 
 After signing in, an account without a saved color chooses an employee uniform before play. Account → Change outfit updates the choice. It persists across devices and progress resets.
 
@@ -160,7 +160,7 @@ Apply zone-portals.sql once after the earlier map and start-event migrations. Ex
 1. Publish the destination map. In Map builder open the source map and choose **+ Zone portal** under Buildings.
 2. Drag a rectangle across the walkable end of the path. Choose the destination version and click its map to set the arrival point. Choose a direction and fade, then **Link map**.
 3. In **Walk preview**, walk into the marked zone. Two-way trips return when you leave the arrival marker and walk back onto it. A one-way trip has no automatic return. In gameplay, **Return to mission** takes you to the original map start.
-4. Publish the source map, assign that version to the module in Story editor and publish the module. Republish and relink if you later change the destination version.
+4. Publish the source map, assign that version to the module in Story editor and publish the module. Later compatible publications update automatic links.
 
 Select **+ Zone portal** and click a zone to change or remove its link. Keep zones clear of doors, spawn points, mission targets and obstacles. Each independent map supports up to 32 zones. Travel keeps the current objective active. Mission targets on the source map become available again when you return.
 
@@ -173,7 +173,7 @@ Apply activity-attributes.sql after player-history.sql, attribute-scale.sql and 
 - In Story editor choose **+ Choice** on a dialogue to branch it into a question. Each branch has its own next node and Score changes. Forms and graded questions use the existing submission or correctness routes. Use Objective attributes on intermediate interaction rules and the exploration node's Score changes for the final destination.
 - Opening an interaction scores once. Only the first reply selected for each character affects scores, even when its values are zero. Reopen a conversation to read another reply. Scores cap at 50 and a negative total ends the run. A replay restores the score and award history from module entry.
 - Other characters remain available before a character-triggered module starts. When the designated character has choices, choose a reply and then **Start module**. Without choices the trigger starts immediately.
-- For permanent staff, save the map draft, publish a new map version, assign it and publish the module. For module characters, apply the map edits and publish the module.
+- For permanent staff, save the map draft, then publish a new map version. For module characters, apply the map edits and publish the module.
 
 ### Phase 5E — Completion sequences
 
@@ -205,3 +205,25 @@ Apply character-library.sql once after sequences.sql. Open Story editor → Map 
 **Edit shared profile** updates the name, role, designation, department, gender and appearance on all linked placements when reloaded, including old map versions. Profile edits save immediately. Closing the editor without publishing does not undo them. Duplicate creates a new identity. The usage list includes direct module links, map drafts and published map versions. A saved reference prevents deletion.
 
 For a same-map sequence handoff, put the same library profile in both modules. In the receiving module enable **Keep position from previous sequence**. The game uses the final character location from a Move character or Follow character action when the location and walking path remain valid. The handoff is stored locally with the player's position. Leave this unchecked for independent starting points.
+
+### Cross-map exploration
+
+Apply cross-map.sql after character-library.sql. Open an exploration node in Story editor and choose **Destination map**. The list follows published building and zone links from the assigned map and includes parent campuses with a building entrance to that map. The route shown below the selector identifies the path used for the mission.
+
+For example, in an Office - HR module, choose Factory Map-1 via D1M1, **Building entrance**, then **Printing**. Set the mission instructions, choose the next node under **On arrival**, and publish the HR module. The player exits HR, walks to Printing and presses E. The existing module advances at that door, without starting another module.
+
+For a character, select a permanent character placed on the destination layout. For a zone, click an open tile in the preview. The player walks onto the highlighted tile. Existing required objectives on the starting map still apply. Choose a two-way portal if the player needs to return. The mission follows the same target ID on compatible new publications.
+
+### Automatic map updates
+
+Apply live-maps.sql after cross-map.sql. Existing portal links and campus assignments follow the latest published version by default. Saving a draft has no effect on play. Use **Publish map** once after editing. Reload the player to start using the new layouts. Player coordinates are version-specific.
+
+To keep a specific door or zone on one publication, choose **Pin version** in Portal editor and publish its source map. To keep a module on one publication, choose **Assign campus → Pin a version** and publish the module. Pinning a campus does not pin the destinations of its outgoing links.
+
+If publication fails because an entrance is blocked, change the arrival tile or clear the obstruction. Keep existing target IDs when editing buildings and characters. The previous published map remains available while you correct the saved draft.
+
+### Items and building discovery
+
+Apply item-library.sql after live-maps.sql. Open Map builder → Items and use search or filter by category. Gardening and Office furniture each contain 16 decorative props. They do not block movement or use imported PNG slots. Use Floor fixtures for solid furniture and walls.
+
+Under Layout → Building names, choose Reveal at entrance (the existing default), Reveal on approach (within 1.5 tiles of any side), Always show, or Keep hidden. Walk preview shows the selected behavior. Editing still shows building names. Hidden mode keeps entry available with a generic prompt. Authored mission instructions are unchanged. Discovered labels persist locally for that map version and playthrough. Save and publish to change the player experience.

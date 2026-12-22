@@ -1,4 +1,5 @@
 import {rectangle,atZone,crossing} from './zone-portals.js'
+import {garden,office} from './items.js'
 import {walkFrame} from './walks.js'
 import {catalog,equipmentArt,inspectMachine} from './equipment.js'
 import {equipmentPanel} from './equipment-panel.js'
@@ -8,7 +9,7 @@ import {portalEditor} from './portal-editor.js'
 import {fixtures,floorPlan} from './interiors.js'
 import {artwork,blankMap,builtins,metric,paintTiles,renderTerrain,resizeMap,surfaces} from './terrain.js'
 import './map-builder.css'
-import {templates,buildingIssue,spawnPoint,passable,entrance} from './buildings.js'
+import {templates,buildingIssue,spawnPoint,passable,entrance,closeToBuilding} from './buildings.js'
 
 const clamp=(v,min,max)=>Math.min(max,Math.max(min,v))
 const snapshot=d=>({...d,zonePortals:[...d.zonePortals||[]],machines:(d.machines||[]).map(m=>({...m})),buildings:(d.buildings||[]).map(b=>({...b})),props:d.props.map(p=>({...p})),assets:[...d.assets]})
@@ -49,6 +50,7 @@ export function openBuilder(root,rpc){
  <div class="mbPair"><label>Roof<input id="roof" type="color"></label><label>Walls<input id="wall" type="color"></label></div>
  <b id="buildingSize"></b><button data-act="rotate">Rotate 90°</button><button data-act="duplicate">Duplicate</button><button data-act="delete">Delete building</button></div>
  <div id="cameraPanel"></div><h3>Layout</h3><label>Map name<input id="mapName" maxlength="80"></label>
+ <label class="outdoor">Building names<select id="buildingNames"><option value="door">Reveal at entrance</option><option value="approach">Reveal on approach</option><option value="always">Always show</option><option value="hidden">Keep hidden</option></select></label>
  <div class="mbPair"><label>Columns<input type="number" id="cols" min="8" max="256" required></label><label>Rows<input type="number" id="rows" min="8" max="256" required></label></div>
  <label>Meters per tile<input id="meters" type="number" min="0.1" max="20" step="0.01" required></label>
  <button data-act="resize">Apply dimensions</button>
@@ -59,6 +61,7 @@ export function openBuilder(root,rpc){
  <p>Choose an older version to delete it. The latest publication and linked versions are protected.</p>
  <p>Publishing stores a snapshot. The current game campus stays unchanged.</p></div></div></div>
  <dialog id="picker" aria-labelledby="pickerTitle"><div class="mbTools"><strong id="pickerTitle"></strong><button data-act="dismiss">Close library</button></div>
+ <div id="itemFilter" hidden><input type="search" aria-label="Search items" placeholder="Search items"><select aria-label="Item category"><option value="">All categories</option></select></div>
  <div id="surfaces"></div><div id="tools"><button data-tool="brush">Paint</button><button data-tool="rectangle">Rectangle</button><button data-tool="move">Move</button><button data-tool="remove">Remove prop</button><button data-tool="pan">Pan</button></div><div id="props"></div><div id="equipment"></div></dialog>
  <div role="status" class="mbStatus"></div>`
  root.append(el)
@@ -68,6 +71,22 @@ export function openBuilder(root,rpc){
  let size=16,left=0,top=0,preview=null,frame,last,space=false
  let outside=null,undo=[],redo=[]
  const picker=$('#picker')
+ const search=$('#itemFilter input'),category=$('#itemFilter select')
+ function filterItems(){
+  const query=search.value.trim().toLowerCase()
+  let count=0
+  for(const group of $('#props').children){
+   let matches=0
+   for(const item of group.querySelectorAll('button')){
+    item.hidden=!!(category.value&&category.value!==group.dataset.group)||!item.textContent.toLowerCase().includes(query)
+    if(!item.hidden)matches++
+   }
+   group.hidden=!matches
+   count+=matches
+  }
+  $('#props').classList.toggle('noItems',!count)
+ }
+ search.oninput=category.onchange=filterItems
  const held=new Set()
  const say=text=>$('.mbStatus').textContent=text
  const discard=()=>!dirty||confirm('Discard unsaved map changes?')
@@ -154,7 +173,7 @@ export function openBuilder(root,rpc){
   btn('clearRoom').hidden=!b?.interior
 
   if(b){
-   $('#linkedMap').textContent=b.portal?'↔ '+b.portal.name+' · v'+b.portal.revision:''
+   $('#linkedMap').textContent=b.portal?'↔ '+b.portal.name+(b.portal.pinned?' · Pinned v':' · Latest v')+b.portal.revision:''
    $('#linkedMap').hidden=!b.portal
    $('#buildingName').value=b.name;$('#bw').value=b.w;$('#bh').value=b.h
    $('#doorSide').value=b.side;$('#roof').value=b.roof;$('#wall').value=b.wall
@@ -176,7 +195,14 @@ export function openBuilder(root,rpc){
  })
  function fields(){
   setCamera(d.camera)
+  $('#buildingNames').value=d.buildingNames||'door'
   $('#mapName').value=d.name;$('#cols').value=d.width;$('#rows').value=d.height;$('#meters').value=d.meters
+ }
+ $('#buildingNames').onchange=e=>{
+  const old=snapshot(d)
+  if(e.target.value==='door')delete d.buildingNames
+  else d.buildingNames=e.target.value
+  commit(old)
  }
  function commit(old){
   undo.push(old);if(undo.length>60)undo.shift()
@@ -194,6 +220,12 @@ export function openBuilder(root,rpc){
  for(const b of el.querySelectorAll('[data-picker]'))b.setAttribute('aria-label',b.textContent)
  for(const b of el.querySelectorAll('[data-picker]'))b.onclick=()=>{
   $('#pickerTitle').textContent=b.textContent
+  $('#itemFilter').hidden=b.dataset.picker!=='props'
+  if(b.dataset.picker==='props'){
+   search.value=category.value=''
+   filterItems()
+   picker.scrollTop=0
+  }
   for(const id of ['surfaces','tools','props','equipment'])$('#'+id).hidden=b.dataset.picker!==id
   picker.showModal()
  }
@@ -209,7 +241,9 @@ export function openBuilder(root,rpc){
    const c=icon.getContext('2d');c.imageSmoothingEnabled=false
    const s=32/Math.max(img.width,img.height)
    c.drawImage(img,(32-img.width*s)/2,(32-img.height*s)/2,img.width*s,img.height*s)
-   b.append(icon,document.createTextNode(name));b.onclick=fn;$(parent).append(b)
+   b.append(icon,document.createTextNode(name));b.onclick=fn
+   const container=typeof parent==='string'?$(parent):parent
+   container.append(b)
    return b
   }
   if(!$('#equipment').children.length)for(const [key,[name,,w,h]] of Object.entries(catalog)){
@@ -221,11 +255,23 @@ export function openBuilder(root,rpc){
   if(!$('#surfaces').children.length)for(const [id,name] of Object.entries(surfaces)){
    swatch('#surfaces',id,name,art[id+'0'],()=>{tile=id;mode(tool==='rectangle'?tool:'brush')}).dataset.surface=id
   }
-  for(const [id,name] of Object.entries(fixtures)){
-   swatch('#props',id,name,art[id+'0'],()=>{tile=id;mode(tool==='rectangle'?tool:'brush')}).dataset.surface=id
-  }
-  for(const [id,name] of [...Object.entries(builtins),...d.assets.map(a=>[a.id,a.name])]){
-   swatch('#props',id,name,art[id],()=>{prop=id;mode('place')}).dataset.prop=id
+  category.length=1
+  for(const [name,entries] of [
+   ['Gardening',Object.entries(garden)],['Office furniture',Object.entries(office)],
+   ['Outdoor basics',Object.entries(builtins).filter(([id])=>!garden[id]&&!office[id])],
+   ['Floor fixtures',Object.entries(fixtures)],['Imported',d.assets.map(a=>[a.id,a.name])]
+  ]){
+   if(!entries.length)continue
+   category.add(new Option(name,name))
+   const group=document.createElement('div')
+   group.dataset.group=name
+   const heading=document.createElement('h3')
+   heading.textContent=name+' · '+entries.length
+   group.append(heading);$('#props').append(group)
+   for(const [id,label] of entries){
+    if(fixtures[id])swatch(group,id,label,art[id+'0'],()=>{tile=id;mode(tool==='rectangle'?tool:'brush')}).dataset.surface=id
+    else swatch(group,id,label,art[id],()=>{prop=id;mode('place')}).dataset.prop=id
+   }
   }
   if(!builtins[prop]&&!d.assets.some(a=>a.id===prop)){prop='tree';tool='brush'}
  }
@@ -294,7 +340,7 @@ export function openBuilder(root,rpc){
  btn('save').onclick=()=>execute(()=>save())
  btn('copy').onclick=()=>execute(()=>save(true))
  btn('publish').onclick=()=>{
-  if(!confirm('Save this layout and publish a map snapshot? Existing modules will not change.'))return
+  if(!confirm('Publish this map? Linked portals and assigned modules will update automatically unless pinned.'))return
   execute(async()=>{
    if(dirty||!record.id||dimensionsChanged())await save()
    record=await rpc('publish',{id:record.id,revision:record.revision})
@@ -572,7 +618,7 @@ export function openBuilder(root,rpc){
   player.loading=true
   try{
    const p=b.portal
-   const layout=p?(await rpc('version',{id:p.id,version:p.revision})).layout:b.interior
+   const layout=p?(await rpc('version',{id:p.id,version:p.revision,resolveLinks:true})).layout:b.interior
    if(preview!==player)return
    for(const asset of layout.assets){
     if(art[asset.id])continue
@@ -607,7 +653,11 @@ export function openBuilder(root,rpc){
   preview.door=door
   preview.back=!preview.entry&&preview.exit&&Math.hypot(preview.exit.x-preview.x,preview.exit.y-preview.y)<=.94
   const nearby=inspectMachine(d,preview.x*16,preview.y*16)
-  say(preview.loading?'Loading destination…':preview.back?d.name+' · Return [E]':door?'Entrance · '+door.name+(door.portal||door.interior?' · Enter [E]':''):nearby?nearby.name+' · '+nearby.message:preview.entry?d.name+(preview.entry.twoWay?' · Walk away and back to return':' · One-way'): 'Walk with WASD or arrow keys. Escape returns to editing.')
+  if(d.buildingNames==='approach'){
+   for(const b of d.buildings||[])if(closeToBuilding(b,preview.x,preview.y))preview.seen.add(b)
+  }else if(!d.buildingNames&&door)preview.seen.add(door)
+  const entranceText=d.buildingNames==='hidden'?'Entrance':'Entrance · '+door?.name
+  say(preview.loading?'Loading destination…':preview.back?d.name+' · Return [E]':door?entranceText+(door.portal||door.interior?' · Enter [E]':''):nearby?nearby.name+' · '+nearby.message:preview.entry?d.name+(preview.entry.twoWay?' · Walk away and back to return':' · One-way'): 'Walk with WASD or arrow keys. Escape returns to editing.')
   size=cameraSize(canvas.width,canvas.height,d.width*16,d.height*16,d.camera)[0]/d.width
   left=offset(preview.x*size,canvas.width,d.width*size,left,d.camera)
   top=offset(preview.y*size,canvas.height,d.height*size,top,d.camera)
@@ -619,7 +669,7 @@ export function openBuilder(root,rpc){
    cancelAnimationFrame(frame);({size,left,top}=preview);preview=null;held.clear()
    say('Back in the editor.');draw()
   }else{
-   preview={begin:performance.now(),layout:d,trail:[],size,left,top,x:clamp((canvas.width/2-left)/size,.5,d.width-.5),y:clamp((canvas.height/2-top)/size,.5,d.height-.5)}
+   preview={begin:performance.now(),layout:d,trail:[],seen:new Set(),size,left,top,x:clamp((canvas.width/2-left)/size,.5,d.width-.5),y:clamp((canvas.height/2-top)/size,.5,d.height-.5)}
    if(buildingIssue(d)){preview=null;return say(buildingIssue(d))}
    Object.assign(preview,spawnPoint(d))
    size=Math.max(size,32);last=performance.now();frame=requestAnimationFrame(walk)
