@@ -67,3 +67,28 @@
 #studio .props details,#studio #machinePanel details{border:1px solid #b9cec5;border-radius:8px;background:white;padding:10px;min-width:0}
 #studio details .numbers{margin-top:8px}
 #studio details .numbers input{min-width:0;width:100%}
+
+#studio .sequenceEditor{width:min(980px,94vw);max-height:92dvh;overflow:auto;padding:20px;background:#faf9f3;color:#173a36;border-radius:14px}
+#studio .sequenceEditor :is(.seqHead,footer){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;background:none;color:inherit;padding:0}
+#studio .sequenceEditor h2{margin:0}
+#studio .seqColumns{display:grid;grid-template-columns:minmax(200px,30%) 1fr;gap:16px}
+#studio .seqForm,#studio .seqColumns>div:first-child{display:grid;gap:10px;align-content:start;min-width:0;padding:14px;border:1px solid #cbdbd5;background:white;border-radius:10px}
+#studio .seqList{display:grid;gap:4px;max-height:42vh;overflow:auto}
+#studio .seqList button{text-align:left}
+#studio .seqList button[aria-pressed=true]{background:#195953;color:white}
+#studio .seqForm canvas{width:100%;height:auto;cursor:crosshair;image-rendering:pixelated}
+#studio .sequenceEditor [role=status]{color:#942f09;font-weight:bold}
+@media(max-width:680px){#studio .seqColumns{grid-template-columns:1fr}}
+
+#studio .characterLibrary{width:min(900px,94vw);max-width:94vw;max-height:88dvh;overflow:auto;background:#f8f8f1;padding:20px;border-radius:14px;color:#183934}
+#studio .characterLibrary .row{margin:10px 0}
+#studio .characterLibrary h2{margin:0 auto 0 0}
+#studio .characterLibrary .row :is(input,select){width:auto;flex:1;min-width:150px}
+#studio .characterLibrary canvas{width:72px;height:88px;image-rendering:pixelated;background:#deede7;border-radius:10px}
+#studio .characterCards,#studio .profileFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,234px),1fr));gap:12px;margin:14px 0}
+#studio .characterCards>div{padding:14px;border:1px solid #c3d3ca;border-radius:12px;background:white;overflow-wrap:anywhere}
+#studio .characterCards h3{margin:6px 0}
+#studio .characterLibrary details{padding:10px 0}
+#studio .characterLibrary input[type=color]{width:100%;height:40px;padding:4px}
+#studio .characterLibrary [role=status]{color:#8e370e}
+#studio .props input[type=checkbox]{width:auto}

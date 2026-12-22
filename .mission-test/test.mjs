@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 const db=new PGlite()
 try{
 await db.exec("create role anon; create role authenticated; create schema extensions; create function extensions.digest(text,text) returns bytea language sql as 'select sha256(convert_to($1,''UTF8''))'")
-for(const f of ['schema','gameplay','questions','branching','timing','clock','missions','accounts-only','map-editor','interactions','map-builder','buildings','interiors','portals','camera-characters','map-version-deletion','equipment','responses','start-events','attributes','player-history','attribute-scale','zone-portals','activity-attributes']){
+for(const f of ['schema','gameplay','questions','branching','timing','clock','missions','accounts-only','map-editor','interactions','map-builder','buildings','interiors','portals','camera-characters','map-version-deletion','equipment','responses','start-events','attributes','player-history','attribute-scale','zone-portals','activity-attributes','sequences','character-library']){
  console.log(f)
  await db.exec(fs.readFileSync(f+'.sql','utf8'))
 }
@@ -83,6 +83,7 @@ r=await answer('a1','enter','map_guide')
 assert.equal(r.outcome.status,'passed')
 const maps=async(action,payload={})=>(await db.query("select public.game_maps($1,'t',$2) result",[action,JSON.stringify(payload)])).rows[0].result
 assert.ok((await maps('list')).error)
+assert.ok((await maps('characters')).error)
 await db.exec("update game_private.users set email='tasfiq.ipe.aust@gmail.com' where email='test'; insert into game_private.story_owner select id from game_private.users; set role anon")
 assert.deepEqual((await maps('list')).maps,[])
 const terrain={format:1,name:'Workshop',width:8,height:8,meters:0.5,tiles:'g'.repeat(64),assets:[],props:[{type:'tree',x:2.25,y:3}]}
@@ -245,6 +246,53 @@ for(const kind of ['zone','object','map']){
  await call('publish',training)
  assert.equal((await call('reset')).pendingStart,kind!=='map')
 }
+const scenario=(await call('editor')).stories.find(s=>s.code==='D1M1')
+scenario.sequence=[{kind:'score',effects:{Respect:4}},{kind:'wait',x:48,y:48,w:16,h:16},{kind:'next',code:'D1M2'}]
+await assert.rejects(call('publish',{...scenario,sequence:[{kind:'next',code:'D1M1'}]}))
+await assert.rejects(call('publish',{...scenario,sequence:[{kind:'walk',actor:'ghost',x:32,y:32,speed:48}]}))
+await call('publish',scenario)
+const loaded=await call('reset')
+const step={module:'D1M1',revision:loaded.story.revision,runId:loaded.startedAt,x:10,y:10,step:0}
+assert.ok((await call('sequence',step)).error)
+const passed=await call('answer',{...step,node:'start',choice:'a1'})
+assert.equal(passed.outcome.status,'passed')
+assert.ok((await call('continue')).error)
+assert.ok((await call('sequence',{...step,step:2})).error)
+assert.equal((await call('sequence',step)).outcome.scores.Respect,5)
+assert.ok((await call('sequence',step)).error)
+assert.equal((await call('load')).outcome.sequenceStep,1)
+assert.ok((await call('sequence',{...step,step:1})).error)
+assert.equal((await call('sequence',{...step,step:1,x:48,y:48})).outcome.sequenceStep,2)
+assert.equal((await call('sequence',{...step,step:2})).story.code,'D1M2')
+const profile={name:'Farzana',role:'Employee',department:'HR',designation:'Officer',uniform:'#125577',hair:'#443322',skin:'#eec799',gender:'Female',accessory:'Glasses'}
+const saved=await maps('save_character',{profile,defaults:{message:'Welcome'}})
+assert.ok(saved.id)
+const shared={...staff,...profile,profileId:saved.id,message:'Local map conversation'}
+const draftStaff=await maps('save',{layout:{...terrain,characters:[shared]}})
+await maps('publish',{id:draftStaff.id,revision:1})
+const modules=(await call('editor')).stories
+for(const m of modules.filter(m=>['D1M1','D1M2'].includes(m.code))){
+ m.entities.push({...teacher,walk:undefined,profileId:saved.id,id:'map_library',message:'Hello '+m.code})
+ await call('publish',m)
+}
+const library=await maps('characters')
+assert.ok(library.existing.some(e=>e.actor.id===staff.id))
+assert.ok(library.profiles[0].uses.length>=4)
+assert.ok((await maps('delete_character',saved)).error)
+const edit=await maps('save_character',{...saved,profile:{...profile,name:'Ms. Farzana',role:'Manager'}})
+assert.equal(edit.revision,2)
+assert.ok((await maps('save_character',saved)).error)
+for(const code of ['D1M1','D1M2']){
+ const actor=(await call('play',{code})).entities.find(e=>e.id==='map_library')
+ assert.equal(actor.name,'Ms. Farzana')
+ assert.equal(actor.message,'Hello '+code)
+ assert.equal(actor.role,'Manager')
+}
+const actor=(await maps('version',{id:draftStaff.id,version:1})).layout.characters[0]
+assert.equal(actor.name,'Ms. Farzana')
+assert.equal(actor.message,'Local map conversation')
+await assert.rejects(db.query('select * from game_private.character_library'))
+await assert.rejects(maps('save',{layout:{...terrain,characters:[{...shared,profileId:'missing'}]}}))
 await db.exec('reset role')
 console.log('passed')
 }catch(e){console.error(e.message,e.where,e.detail);process.exitCode=1}

@@ -1,3 +1,4 @@
+import {characterLibrary} from './character-library.js'
 import {activityEffects} from './activity-effects.js'
 import {walkIssue,walkFrame,walkPanel} from './walks.js'
 import * as base from './map.js'
@@ -17,7 +18,7 @@ export function placementError(e,entities,layout){
  const reserved=[...doors,...(e.id.startsWith('actor_')?[]:(layout?.characters||[]).map(o=>[o.x,o.y])),...guides,...entities.filter(o=>o!==e&&o.type!=='zone').map(o=>[o.x,o.y])]
  if(reserved.some(([x,y])=>Math.hypot(x-e.x,y-e.y)<28))return 'Move farther from other markers, signs or entrances.'
 }
-export function editMap(root,doc,node,save,maps,record=null){
+export function editMap(root,doc,node,save,maps,record=null,onProfile=()=>{}){
  const modal=document.createElement('dialog')
  modal.className='mapStudio'
  modal.innerHTML=`<div class="row"><h2>Map editor</h2><label>Edit map<select id="editLayout"></select></label><button class="cancel">Cancel</button></div>
@@ -63,7 +64,7 @@ export function editMap(root,doc,node,save,maps,record=null){
    const next=id?await maps('open',{id}):null
    if(!modal.open)return
    modal.close()
-   editMap(root,doc,node,save,maps,next)
+   editMap(root,doc,node,save,maps,next,onProfile)
   }catch(err){status(err.message)}finally{modal.inert=false}
  }
  $('.cancel').onclick=()=>{if(!record||original===JSON.stringify(entities)||confirm('Discard unsaved character edits?'))modal.close()}
@@ -74,13 +75,32 @@ export function editMap(root,doc,node,save,maps,record=null){
  for(const [key,label] of Object.entries(entityTypes)){
   if(record&&key!=='npc')continue
   const b=action($('.palette'),'+ '+label,()=>{
-   playing=pickingPoint=null
+   playing=pickingPoint=profile=null
    tool=tool===key?'':key
    for(const a of $('.palette').children)a.setAttribute('aria-pressed',String(a===b&&!!tool))
    status(tool?(key==='zone'?'Drag a rectangle or click for a default zone.':'Click walkable ground to place a '+label.toLowerCase()+'.'):'Select a marker to edit it.')
   })
  }
- let playing=null,pickingPoint=null
+ let playing=null,pickingPoint=null,profile=null
+ function library(actor,browseOnly=false){
+  playing=pickingPoint=null;tool='';profile=null
+  characterLibrary(modal,maps,{
+   actor,browseOnly,
+   place(data){
+    profile=data;tool='npc'
+    status('Click walkable ground to place '+data.name+'.')
+   },
+   link(e,saved){
+    Object.assign(e,saved.profile,{profileId:saved.id})
+    panel();status('Linked '+e.name+'. Save this placement to keep the link.')
+   },
+   updated(saved){
+    for(const e of entities)if(e.profileId===saved.id)Object.assign(e,saved.profile)
+    onProfile(saved);panel()
+   }
+  })
+ }
+ action($('.palette'),'Character library',()=>library())
  function previewWalk(actor){
   playing=playing?null:actor
   panel()
@@ -159,7 +179,25 @@ export function editMap(root,doc,node,save,maps,record=null){
    }
    l.append(input);props.append(l)
   }
-  field('name','Name')
+  if(e.profileId){
+   const info=document.createElement('b')
+   info.textContent=[e.name,e.designation||e.role,e.department].filter(Boolean).join(' · ')
+   props.append(info)
+   action(props,'Edit shared profile',()=>library(e))
+   action(props,'Unlink character',()=>{delete e.profileId;delete e.continuePosition;panel()})
+   if(!record){
+    const label=document.createElement('label'),toggle=document.createElement('input')
+    toggle.type='checkbox';toggle.checked=!!e.continuePosition
+    toggle.onchange=()=>e.continuePosition=toggle.checked
+    label.append(toggle,' Keep position from previous sequence');props.append(label)
+   }
+  }else{
+   field('name','Name')
+   if(e.type==='npc'){
+    action(props,'Save to library',()=>library(e))
+    action(props,'Link existing profile',()=>library(e,true))
+   }
+  }
   field('message','Interaction text','textarea')
   activityEffects(props,'Interaction attributes',e)
   if(!record)field('scope','Visible during','select')
@@ -184,7 +222,7 @@ export function editMap(root,doc,node,save,maps,record=null){
     if(Object.hasOwn(base.roles,e.name)||/^Character [0-9]+$/.test(e.name))e.name=role.value
     e.role=role.value;panel()
    }
-   label.append(role);props.prepend(label)
+   label.append(role);if(!e.profileId)props.prepend(label)
    const note=document.createElement('small')
    note.textContent='Conversation choices · The first choice sets the score. Other replies can be read without scoring again.'
    props.append(note)
@@ -240,7 +278,7 @@ export function editMap(root,doc,node,save,maps,record=null){
   if(tool){
    if(entities.length>=60)return status('This module already has 60 elements.')
    const e={id:'map_'+crypto.randomUUID(),type:tool,name:entityTypes[tool]+' '+(entities.length+1),message:'',scope:'',...p}
-   if(tool==='npc'){e.role='Employee';if(record)e.id='actor_'+crypto.randomUUID()}
+   if(tool==='npc'){e.role='Employee';if(profile)Object.assign(e,profile);if(record)e.id='actor_'+crypto.randomUUID()}
    const error=placementError(e,entities,layout)
    if(error)return status(error)
    entities.push(e);active=e;finish();return
@@ -256,7 +294,7 @@ export function editMap(root,doc,node,save,maps,record=null){
   if(i>=0&&picking){target=places[i];active=null;panel();status('Selected '+title(target)+' entrance.')}
  }
  function finish(){
-  tool='';drag=null
+  tool='';profile=null;drag=null
   for(const b of $('.palette').children)b.setAttribute('aria-pressed','false')
   panel();status('Drag to move. Select a marker to edit its properties.')
  }

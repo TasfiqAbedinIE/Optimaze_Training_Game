@@ -174,3 +174,34 @@ Apply activity-attributes.sql after player-history.sql, attribute-scale.sql and 
 - Opening an interaction scores once. Only the first reply selected for each character affects scores, even when its values are zero. Reopen a conversation to read another reply. Scores cap at 50 and a negative total ends the run. A replay restores the score and award history from module entry.
 - Other characters remain available before a character-triggered module starts. When the designated character has choices, choose a reply and then **Start module**. Without choices the trigger starts immediately.
 - For permanent staff, save the map draft, publish a new map version, assign it and publish the module. For module characters, apply the map edits and publish the module.
+
+### Phase 5E — Completion sequences
+
+Apply sequences.sql once after activity-attributes.sql. Each published module has one ordered sequence (up to 32 actions) shared by all successful endings. An empty sequence keeps the existing completion flow.
+
+**Guided walk**
+
+1. Open the module that finishes first. In Map editor place the guide with Entire module visibility or use permanent staff. Apply the map.
+2. Open Sequence in the module settings. Choose Follow a character. This preset replaces the draft steps after confirmation.
+3. Select the guide in Move character and click a gold destination on walkable ground, or select a trigger zone. The preset uses the same point for Wait for player. Edit the dialogue, objective, speed and destination as needed.
+4. Select Start module and choose a published module. Use Automatic on that module for immediate dialogue. A separate character, object or zone trigger will still wait for its own interaction.
+5. Apply sequence and publish the source module. Complete it in a fresh attempt. Continue from the completion message, watch the guide walk once, then walk to the gold marker. The next module starts on arrival.
+
+**Custom actions**
+
+Move character waits until the guide stops. Follow character automatically walks the player behind the guide. Move player automatically walks to a chosen point. Lock movement blocks manual input until Unlock movement. Wait for player checks the current position when the step becomes active. The player may already be there. Show objective changes the displayed instruction. Wait for seconds pauses for 1–300 seconds. Apply attributes uses the existing score limits. Change map uses a published door or zone portal and its arrival point. Subsequent actions use the linked map's permanent characters. Start module is optional and must come last. It takes precedence over the ending's normal module link.
+
+Completed steps are saved to the player's progress. Reloading replays only the unfinished action from its last checkpoint. During the sequence, normal free-roam interactions and automatic portals are suspended. A new publication does not retroactively run a sequence for an older completed revision.
+
+### Phase 5F — Character library
+
+Apply character-library.sql once after sequences.sql. Open Story editor → Map editor. Select a module for local conversations or choose a map draft for permanent staff.
+
+1. Select an existing character and choose **Save to library**. Edit the shared profile, then **Save and link**. Apply the map and publish the module, or save and publish the map draft.
+2. In another module or map, choose **Character library**. Search the cards, choose **Add to map**, then click walkable ground. **Add with dialogue** also copies the profile's default prompt and choices. Copied text stays independent. Scores, paths, scope, goals and triggers always belong to the placement.
+3. To connect an already placed character without losing its activities, select **Link existing profile** and choose **Link selected**. **Unlink character** keeps a local copy. Save the placement after either action.
+4. The **Existing characters** list lets you create profiles from other modules and saved maps. Importing there leaves the source independent. To link the original too, reopen its module or draft and use Link existing profile. Names alone never merge characters.
+
+**Edit shared profile** updates the name, role, designation, department, gender and appearance on all linked placements when reloaded, including old map versions. Profile edits save immediately. Closing the editor without publishing does not undo them. Duplicate creates a new identity. The usage list includes direct module links, map drafts and published map versions. A saved reference prevents deletion.
+
+For a same-map sequence handoff, put the same library profile in both modules. In the receiving module enable **Keep position from previous sequence**. The game uses the final character location from a Move character or Follow character action when the location and walking path remain valid. The handoff is stored locally with the player's position. Leave this unchecked for independent starting points.

@@ -1,3 +1,4 @@
+import {sequenceEditor,sequenceIssue} from './sequence-editor.js'
 import {activityEffects} from './activity-effects.js'
 import {starts,startPanel,startIssue} from './start-events.js'
 import {responseTypes,configureResponse,authorResponse,responseIssue,responseForm,previewChoice} from './responses.js'
@@ -11,7 +12,7 @@ const kinds=['question','dialogue','condition','complete','game_over','explorati
 const newChoice=(i=1)=>({id:'a'+i,answer:'',next:'',effects:blankScores(0),conditions:{},delaySeconds:0})
 const newNode=id=>({id,type:'question',speaker:'Guard',text:'',nextModule:'',choices:[newChoice(),newChoice(2)]})
 function validate(d){
- const issue=startIssue(d)||validateInteractions(d)
+ const issue=sequenceIssue(d)||startIssue(d)||validateInteractions(d)
  if(issue)return issue
  if(!/^D[1-9]\d*M[1-9]\d*$/.test(d.code))return 'Use a module code like D1M2.'
  if(!d.title.trim()||!d.location.trim())return 'Enter a module title and location.'
@@ -126,6 +127,7 @@ export function openEditor(stories,publish,exit,maps,submissions){
   writing=true;root.inert=true;message.textContent='Publishing…'
   try{
    const result=await publish(doc)
+   if(doc.sequence?.length&&!result.find(s=>s.code===doc.code)?.sequence?.length)throw Error('Apply sequences.sql before publishing.')
    if(doc.entities?.length&&!result.find(s=>s.code===doc.code)?.entities)throw Error('Map support is missing. Apply map-editor.sql before publishing.')
    stories=result
    changed=true
@@ -238,7 +240,15 @@ export function openEditor(stories,publish,exit,maps,submissions){
    if(target)setTarget(n,target)
    dirty=true;message.textContent='Map updated in draft · Publish to save the module.'
    render()
-  },maps)
+  },maps,null,saved=>{
+   changed=true
+   for(const module of [...stories,doc]){
+    const maps=[module.campus?.layout,...Object.values(module.campus?.destinations||{})]
+    for(const e of [...module.entities||[],...maps.flatMap(m=>m?.characters||[])]){
+     if(e.profileId===saved.id)Object.assign(e,saved.profile)
+    }
+   }
+  })
  }
  function render(){
   meta.replaceChildren()
@@ -252,6 +262,9 @@ export function openEditor(stories,publish,exit,maps,submissions){
    doc.startEvent=event;dirty=true;message.textContent='Start trigger updated. Publish the module to save.';render()
   }))
   trigger.setAttribute('aria-label','Module start trigger')
+  btn(meta,'Sequence'+(doc.sequence?.length?' · '+doc.sequence.length:''),()=>sequenceEditor(root,doc,stories,maps,steps=>{
+   doc.sequence=steps;dirty=true;message.textContent='Sequence updated. Publish this module to save.';render()
+  })).setAttribute('aria-label','Completion sequence')
   inspect();graph()
  }
  function add(from,explore=false){

@@ -1,3 +1,4 @@
+import {sequenceScene} from './sequence-editor.js'
 import {crossing} from './zone-portals.js'
 import {walkFrame,walkIssue} from './walks.js'
 import {responseForm} from './responses.js'
@@ -40,6 +41,14 @@ function crossPortal(toParent){
  savePosition()
 }
 let activeLayout,staff=[],walkTime=0,animated=false
+// Optional handoff for module placements of the same library character on the same campus.
+function carriedActor(e){
+ const point=e.continuePosition&&e.profileId&&carriedPositions[e.profileId]
+ if(!point||!clear(point.x,point.y))return e
+ const placed={...e,...point}
+ return walkIssue(placed,clear)?e:placed
+}
+let carriedPositions={}
 function refreshActors(){
  const people=visibleEntities(task,mission()?.id)
  const permanent=activeLayout?.characters||[]
@@ -50,7 +59,7 @@ function refreshActors(){
   return {...walkFrame(e,walkTime),_source:e}
  }
  staff=permanent.map(place)
- markers=inside||outside?[]:people.map(place)
+ markers=inside||outside?[]:people.map(carriedActor).map(place)
 }
 function track(){
  view.scrollLeft=-offset(x/width*world.clientWidth,view.clientWidth,world.clientWidth,-view.scrollLeft,activeLayout?.camera)
@@ -260,7 +269,7 @@ function showMarker(e,scored=false){
  if(!e.message&&!e.topics?.length&&!rule&&linked&&!scored)return finish()
  show('<small></small><h2></h2><p></p>')
  if(dialog.open)dialog.classList.add('talk')
- $('#body small').textContent=e.role||entityTypes[e.type]
+ $('#body small').textContent=[e.designation||e.role||entityTypes[e.type],e.department].filter(Boolean).join(' · ')
  $('#body h2').textContent=e.name
  $('#body p').textContent=e.message||rule?.label||(e.topics?.length?'What would you like to know?':'No tasks assigned.')
  if(e.topics?.some(t=>Object.values(t.effects||{}).some(Boolean)))add(body,'small','Only your first choice counts toward your attributes.')
@@ -361,6 +370,7 @@ function enterBuilding(near,q){
  }else switchRoom(false)
 }
 function updateEntrance(){
+ if(sequence){enter.hidden=true;return}
  if(parentMap&&!inside&&!outside&&!path.length&&Math.hypot(x-spawn[0],y-spawn[1])<=15){
   near=doors.length;guide=-1;nearMarker=null
   enter.hidden=false
@@ -466,9 +476,10 @@ function visit(i){
  updateEntrance()
 }
 canvas.onclick=e=>{
- if(mission())return
+ if(sequence?.locked||busy||mission())return
  const rect=canvas.getBoundingClientRect()
  const a=(e.clientX-rect.left)*width/rect.width,b=(e.clientY-rect.top)*height/rect.height
+ if(sequence)return go(a,b)
  if(inside){
  if(!background&&b>333&&Math.abs(a-300)<40)return go(300,326)
   return go(a,b)
@@ -480,6 +491,8 @@ canvas.onclick=e=>{
 window.onkeydown=e=>{
  if(!user||dialog.open||panel.open||busy||(!passed()&&!mission()&&!state.pendingStart))return
  const k=e.key.toLowerCase()
+ if(sequence?.blocked&&k==='e')return beginSequence()
+ if(sequence?.locked||sequence&&k==='e')return
  if(k==='e'){
   if(e.repeat)return
   if(near>=0||guide>=0||nearMarker)interact()
@@ -505,6 +518,156 @@ function crossPath(ox,oy){
   world.animate([{opacity:.1},{opacity:1}],{duration:portal.fade})
  return true
 }
+let sequence=null
+const sequencePending=()=>passed()&&state.outcome.revision===task.revision&&task.sequence?.[state.outcome.sequenceStep||0]
+const sequenceHelp=$('#mission span').textContent
+function endSequence(){
+ sequence=null
+ $('#mission span').textContent=sequenceHelp
+ keys.clear();path=[]
+}
+function beginSequence(resume=false){
+ leaveScene();dialog.close();keys.clear();path=[]
+ const i=state.outcome.sequenceStep||0,s=task.sequence[i]
+ const scene=sequenceScene(task,task.sequence,i)
+ const current=sequence={s,i,scene,time:0,locked:scene.locked||['player','follow','say','map','next','lock'].includes(s.kind)}
+ if(resume){
+  // Story responses contain fresh layout objects even when the player hasn't changed maps.
+  const samePlace=!outside&&JSON.stringify(inside||[])===JSON.stringify(scene.trail)
+  const local=positionKey&&JSON.parse(localStorage.getItem(positionKey)||'null')
+  const latest=samePlace&&local?.sequenceKey===sequenceKey()&&local.x===x&&local.y===y
+  outside=false
+  const point=latest?[x,y]:state.outcome.sequencePoint
+  if(!samePlace&&scene.trail.length)travel(scene.trail,point)
+  else if(!samePlace){
+   setCampus();switchRoom(false,true,point&&clear(...point)?point:spawn)
+  }else if(point&&clear(...point)){[x,y]=point;track()}
+ }
+ if(!scene.trail.length)scene.entities=scene.entities.map(e=>scene.positions[e.id]?e:carriedActor(e))
+ animated=false
+ markers=scene.trail.length?[]:scene.entities
+ staff=scene.trail.length?scene.entities:[]
+ enter.hidden=resumeMission.hidden=true
+ for(const label of labels)label.disabled=true
+ renderNeeded=true
+ $('#mission').hidden=false
+ $('#mission small').textContent=task.code+' · '+(i+1)+' / '+task.sequence.length
+ $('#mission h2').textContent=s.kind==='wait'?'Reach the destination':task.title
+ $('#mission p').textContent=scene.hint||({walk:'Watch the guide.',follow:'Following the guide.',player:'Walking to the destination.',wait:'Walk to the gold marker.'})[s.kind]||'Module complete'
+ $('#mission span').textContent=current.locked?'Movement paused':'WASD / arrows or click to walk'
+ if(s.kind==='say'){
+  show('<h2></h2><p></p>')
+  dialog.classList.add('talk','locked')
+  $('#body h2').textContent=s.speaker||task.title
+  $('#body p').textContent=s.text
+  button('Continue',()=>advanceSequence(current))
+ }
+ if(['walk','follow','player'].includes(s.kind)){
+  const actor=current.actor=s.kind==='player'?null:scene.entities.find(e=>e.id===s.actor)
+  const from=actor||{x,y}
+  current.points=route(from.x,from.y,s.x,s.y).reverse()
+  if(!current.points.length&&Math.hypot(from.x-s.x,from.y-s.y)>4)return blockedWalk(current)
+  current.points.push([s.x,s.y])
+  if(s.kind==='follow'){
+   const approach=route(x,y,actor.x,actor.y).reverse()
+   if(!approach.length&&Math.hypot(x-actor.x,y-actor.y)>4)return blockedWalk(current)
+   current.follow=[...approach,...current.points.slice(0,-8)]
+  }
+ }
+}
+function blockedWalk(current){
+ current.blocked=true
+ show('<h2>Path blocked</h2><p>There is no clear route from this position. Move closer and retry.</p>')
+ current.locked=false
+ button('Move closer',()=>dialog.close())
+ $('#mission span').textContent='Walk closer and press E to retry'
+}
+function advanceSequence(current){
+ if(current!==sequence||busy||current.saving)return
+ current.saving=true
+ keys.clear();path=[]
+ run(async()=>{
+  try{
+   const {s,i}=current
+   const fields={step:i,module:task.code,revision:task.revision,runId:state.runId??state.startedAt,x,y}
+   if(s.kind==='next'){
+    const here=[x,y]
+    const dest=current.scene.destination
+    await change('sequence',fields)
+    endSequence()
+    if(dest?.id===task.campus?.id){
+     outside=false;setCampus()
+     carriedPositions=Object.fromEntries(current.scene.entities
+      .filter(e=>e.profileId&&current.scene.positions[e.id])
+      .map(e=>[e.profileId,{x:e.x,y:e.y}]))
+     switchRoom(false,false,clear(...here)?here:spawn)
+     savePosition()
+    }
+    return gate()
+   }
+   const trail=s.kind==='map'?[...current.scene.trail,s.portal]:null
+   if(trail){
+    const arrival=resolveTrip(trail)?.arrival
+    if(!arrival)throw Error('The linked map is unavailable.')
+    fields.x=arrival.x*16;fields.y=arrival.y*16
+   }
+   const saved=await storyRPC('sequence',fields)
+   if(sequence!==current)return
+   state.outcome=saved.outcome
+   if(trail)travel(trail)
+   savePosition()
+   if(sequencePending())return beginSequence()
+   endSequence();dialog.close();paint()
+   if(!passed())report()
+  }catch(error){
+   current.saving=false
+   show('<h2>Sequence paused</h2><p></p>')
+   $('#body p').textContent=error.message
+   button('Retry',()=>advanceSequence(current))
+  }
+ })
+}
+function tickSequence(dt){
+ const current=sequence
+ if(!current||current.saving||current.blocked||busy||dialog.open||panel.open||document.querySelector('#studio[open]'))return
+ const {s,points,actor,follow}=current
+ current.time+=Math.min(80,dt)
+ if(s.kind==='say'){beginSequence();return}
+ if(s.kind==='wait'&&(Math.abs(x-s.x)*2>s.w||Math.abs(y-s.y)*2>s.h)){
+  const direction=['→','↘','↓','↙','←','↖','↑','↗'][(Math.round(Math.atan2(s.y-y,s.x-x)*4/Math.PI)+8)%8]
+  const text=direction+' '+Math.ceil(Math.hypot(s.x-x,s.y-y)/16)+' tiles · WASD or click to walk'
+  if($('#mission span').textContent!==text)$('#mission span').textContent=text
+  return
+ }
+ if(s.kind==='pause'&&current.time<s.seconds*1000)return
+ if(points){
+  const n=Math.floor(current.time*s.speed/2000)
+  const pos=points[Math.min(points.length-1,n)]
+  if(actor){
+   actor.facing=Math.sign(pos[0]-actor.x)||actor.facing
+   actor.stride=n>=points.length?0:Math.sin(current.time/90)>0?1:-1
+   ;[actor.x,actor.y]=pos
+  }else [x,y]=pos
+  if(follow?.length&&n>=8)[x,y]=follow[Math.min(follow.length-1,n-8)]
+  renderNeeded=true
+  if(n<points.length||follow&&n<follow.length+8)return
+ }
+ advanceSequence(current)
+}
+function drawSequence(){
+ if(background)drawCustom()
+ else base.drawCampus(canvas.getContext('2d'),markers)
+ const s=sequence.s
+ if(s.kind!=='wait')return
+ const ctx=canvas.getContext('2d')
+ ctx.save()
+ ctx.fillStyle='#ffcf6244';ctx.strokeStyle='#704300';ctx.lineWidth=4
+ ctx.fillRect(s.x-s.w/2,s.y-s.h/2,s.w,s.h)
+ ctx.strokeRect(s.x-s.w/2,s.y-s.h/2,s.w,s.h)
+ ctx.strokeStyle='#ffdc69';ctx.lineWidth=2
+ ctx.strokeRect(s.x-s.w/2,s.y-s.h/2,s.w,s.h)
+ ctx.restore()
+}
 function frame(t){
  if(!user)return requestAnimationFrame(frame)
  if(animation){
@@ -515,19 +678,21 @@ function frame(t){
   last=t
   return requestAnimationFrame(frame)
  }
- if(animated&&!dialog.open&&!panel.open&&!busy&&!document.querySelector('#studio[open]')){
+ if(!sequence&&animated&&!dialog.open&&!panel.open&&!busy&&!document.querySelector('#studio[open]')){
   walkTime+=Math.min(80,t-last)
   staff=staff.map(e=>e._source?{...walkFrame(e._source,walkTime),_source:e._source}:e)
   markers=markers.map(e=>e._source?{...walkFrame(e._source,walkTime),_source:e._source}:e)
   updateEntrance();renderNeeded=true
  }
  if(state.pendingStart&&!busy&&!dialog.open&&task.startEvent.kind==='zone'&&!occupied.size)checkZones()
+ const ox=x,oy=y
+ if(sequence)tickSequence(t-last)
  budget+=Math.min(12,(t-last)*.2)
  last=t
- const ox=x,oy=y
  const held=(a,b)=>keys.has(a)||keys.has(b)
  while(budget>=2){
   budget-=2
+  if(sequence&&(sequence.locked||busy||dialog.open||panel.open))continue
   if(path.length){[x,y]=path.pop();continue}
   const dx=2*(held('d','arrowright')-held('a','arrowleft'))
   const dy=2*(held('s','arrowdown')-held('w','arrowup'))
@@ -536,13 +701,14 @@ function frame(t){
   if(free(x,y+dy))y+=dy
  }
  const moving=x!==ox||y!==oy
- if(moving&&!crossPath(ox,oy)){
+ if(moving&&sequence){track();rememberPosition()}
+ else if(moving&&!crossPath(ox,oy)){
   rememberPosition()
   updateEntrance()
   checkZones()
   track()
  }
- if(!background||moving||renderNeeded)base.draw(x,y,-1,t,moving,background?drawCustom:inside?room:null,markers)
+ if(!background||moving||renderNeeded)base.draw(x,y,-1,t,moving,sequence?drawSequence:background?drawCustom:inside?room:null,markers)
  renderNeeded=moving
  requestAnimationFrame(frame)
 }
@@ -585,6 +751,7 @@ async function signOut(){
  finally{sessionStorage.removeItem(sessionKey);accountScreen()}
 }
 function accountScreen(){
+ endSequence()
  user=null;state={};task=null;positionKey=null
  discovered.clear()
  clearTimeout(positionTimer)
@@ -705,9 +872,12 @@ function mission(){
 }
 // Keep walking coordinates local to this account and playthrough.
 let positionKey,positionTimer
+function sequenceKey(){
+ return sequencePending()?[task.code,task.revision,state.outcome.sequenceStep||0].join(':'):undefined
+}
 function savePosition(){
  clearTimeout(positionTimer)
- if(positionKey)localStorage.setItem(positionKey,JSON.stringify({x,y,inside,outside,discovered:[...discovered]}))
+ if(positionKey)localStorage.setItem(positionKey,JSON.stringify({x,y,inside,outside,carriedPositions,positionModule:task.code,sequenceKey:sequenceKey(),discovered:[...discovered]}))
 }
 window.addEventListener('pagehide',savePosition)
 function rememberPosition(){
@@ -911,7 +1081,11 @@ function report(){
  $('#body small').textContent=task.code+' · '+task.location
  if(!inline)dialog.classList.add('talk')
  if(!inline)$('#body p').textContent=(state.outcome.speaker||'Guard')+' — '+state.outcome.reply
- if(ok&&inline)button('Close',()=>{leaveScene();dialog.close()})
+ if(sequencePending()){
+  dialog.classList.add('locked')
+  button('Continue',()=>beginSequence(true))
+ }
+ else if(ok&&inline)button('Close',()=>{leaveScene();dialog.close()})
  if(inline)body.querySelector('.answers').append(...body.querySelectorAll('footer button'))
  if(!ok)lock()
 }
@@ -930,6 +1104,7 @@ function restoreCampus(){
  setCampus()
  positionKey='optimizar-position-'+user.email+'-'+(state.runId||state.startedAt)+(background?'-'+campusKey(task):'')
  const p=JSON.parse(localStorage.getItem(positionKey)||'null')
+ carriedPositions=p?.positionModule===task.code?p.carriedPositions||{}:{}
  if(parentMap&&p?.outside){
   outside=true
   setCampus(parentMap.story.campus.layout)
@@ -946,12 +1121,14 @@ function restoreCampus(){
  }
 }
 function start(){
+ endSequence()
  leaveScene()
  tools.reset()
  restoreCampus()
  paint()
  if(!state.outcome||waiting()||state.outcome.status==='active')gate()
  else if(!passed())report()
+ else if(sequencePending())beginSequence(true)
  else dialog.close()
 }
 function chooseOutfit(first){

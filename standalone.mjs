@@ -1,5 +1,10 @@
 import {build} from 'vite'
-import {writeFileSync} from 'node:fs'
+import {readFileSync,writeFileSync} from 'node:fs'
 const {output}=await build({build:{write:false,modulePreload:false}})
 const asset=ext=>output.find(a=>a.fileName.endsWith(ext))
-writeFileSync('Play.html',asset('.html').source.replace(/<script .*?<\/script>/,'').replace(/<link .*?>/,()=>'<style>'+asset('.css').source+'</style>')+'<script type="module">'+asset('.js').code+'</script>')
+const icon='data:image/svg+xml;base64,'+readFileSync('public/optimizar.svg').toString('base64')
+const html=asset('.html').source
+ .replace('/optimizar.svg',icon)
+ .replace(/<script .*?<\/script>/,'')
+ .replace(/<link rel="stylesheet".*?>/,()=>'<style>'+asset('.css').source+'</style>')
+writeFileSync('Play.html',html+'<script type="module">'+asset('.js').code+'</script>')

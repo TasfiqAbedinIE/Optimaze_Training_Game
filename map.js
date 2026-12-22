@@ -178,8 +178,9 @@ export function drawEntities(ctx,entities,editing=false){
   rect(-10,1,21,4,'#18393455')
   if(e.type==='npc'){
    rect(-7,-12,14,15,ink);rect(-2,-3,4,6,'#bbaa75')
-   rect(-9,-15,18,12,ink);rect(-7,-13,14,8,roles[e.role]||roles.Employee)
-   rect(-7,-27,14,14,ink);rect(-5,-22,10,8,'#ffc582')
+   rect(-9,-15,18,12,ink);rect(-7,-13,14,8,e.uniform||roles[e.role]||roles.Employee)
+   rect(-7,-27,14,14,ink);rect(-5,-22,10,8,e.skin||'#ffc582')
+   if(e.hair){rect(-6,-26,12,4,e.hair);rect(-6,-23,2,4,e.hair)}
    rect(-3,-20,2,2,ink);rect(2,-20,2,2,ink)
    if(e.stride){
     rect(-6,1+e.stride*2,5,4,ink);rect(2,1-e.stride*2,5,4,ink)
@@ -198,6 +199,8 @@ export function drawEntities(ctx,entities,editing=false){
      rect(-7,-27,14,5,'#ffbe2f');rect(-9,-23,18,2,'#da8520');rect(-7,-9,14,2,cream);break
     default:rect(2,-12,3,4,cream)
    }
+   if(e.accessory==='Glasses'){rect(-5,-21,10,1,ink);rect(-5,-20,1,2,ink);rect(4,-20,1,2,ink)}
+   if(e.accessory==='Badge'){rect(-5,-11,4,5,cream);rect(-4,-10,2,2,ink)}
    rect(-4,-34,9,5,cream);rect(-1,-30,3,3,cream)
   }else if(e.type==='object'){
    rect(-9,-13,18,16,ink);rect(-7,-11,14,12,'#d87631')
