@@ -13,10 +13,22 @@ export function entrance(b){
  const x=b.x+b.w/2,y=b.y+b.h/2
  return ({north:[x,b.y-.75],south:[x,b.y+b.h+.75],west:[b.x-.75,y],east:[b.x+b.w+.75,y]})[b.side]
 }
+// Props are anchored at the lower centre. Dimensions are in map pixels.
+export function itemBounds(p,img){
+ const scale=(p.scale??100)/1600
+ const w=(p.width??img.width)*scale,h=(p.height??img.height)*scale
+ const [a,b]=p.turn%2?[h,w]:[w,h]
+ return {x:p.x-a/2,y:p.y+.4-b,w:a,h:b}
+}
 export function passable(d,x,y){
  const r=.375
  return x>=r&&x<=d.width-r&&y>=r&&y<=d.height-r&&
-  !blockedTile(d,x,y)&&![...(d.buildings||[]),...(d.machines||[])].some(b=>x>b.x-r&&x<b.x+b.w+r&&y>b.y-r&&y<b.y+b.h+r)
+  !blockedTile(d,x,y)&&![...(d.buildings||[]),...(d.machines||[])].some(b=>x>b.x-r&&x<b.x+b.w+r&&y>b.y-r&&y<b.y+b.h+r)&&
+  !d.props?.some(p=>{
+   if(!p.solid)return false
+   const b=itemBounds(p)
+   return x>b.x-r&&x<b.x+b.w+r&&y>b.y-r&&y<b.y+b.h+r
+  })
 }
 function blockedTile(d,x,y){
  for(let j=Math.floor(y-.375);j<Math.ceil(y+.375);j++)
@@ -41,11 +53,11 @@ export function buildingIssue(d){
   if(!passable(d,x,y)||doors.some(([a,c])=>Math.hypot(a-x,c-y)<1.5))return 'Leave more space at the entrance to '+b.name+'.'
   doors.push([x,y])
  }
- for(const actor of d.characters||[]){
+ for(const actor of [...d.characters||[],...d.signs||[]]){
   const routeError=walkIssue(actor,(x,y)=>passable(d,x/16,y/16))
   if(routeError)return routeError
   if(actor.x>d.width*16-10||actor.y>d.height*16-17||!passable(d,actor.x/16,actor.y/16)||doors.some(([x,y])=>Math.hypot(x*16-actor.x,y*16-actor.y)<28))
-   return 'Keep open ground around '+actor.name+'. Reposition characters in Map editor.'
+   return 'Keep open ground around '+actor.name+'. Check People & signs.'
  }
  const start=spawnPoint(d)
  if(!passable(d,start.x,start.y))return 'Move the player start onto open ground.'
@@ -77,6 +89,14 @@ export function campus(d){
    }
    for(const [u,v,w,h] of sites){
     for(let j=v/4-1;j<=v/4+h/4+1;j++)blocked.fill(1,j*cols+u/4-1,j*cols+(u+w)/4+2)
+   }
+   for(const p of d.props||[]){
+    if(!p.solid)continue
+    const b=itemBounds(p)
+    const from=Math.max(0,Math.floor((b.x-.375)*4)+1)
+    const to=Math.min(cols,Math.ceil((b.x+b.w+.375)*4))
+    for(let j=Math.max(0,Math.floor((b.y-.375)*4)+1);j<Math.min(height/4,(b.y+b.h+.375)*4);j++)
+     blocked.fill(1,j*cols+from,j*cols+to)
    }
   }
   const id=(u,v)=>Math.round(v/4)*cols+Math.round(u/4)

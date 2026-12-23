@@ -224,6 +224,16 @@ If publication fails because an entrance is blocked, change the arrival tile or 
 
 ### Items and building discovery
 
-Apply item-library.sql after live-maps.sql. Open Map builder → Items and use search or filter by category. Gardening and Office furniture each contain 16 decorative props. They do not block movement or use imported PNG slots. Use Floor fixtures for solid furniture and walls.
+Apply item-library.sql after live-maps.sql, then apply item-settings.sql. Open Map builder → Items and use search or filter by category. Gardening and Office furniture each contain 16 props. They use no imported PNG slots. Place a prop or select one with Move. Rotate in 90° steps, resize from 25% to 400%, or uncheck Allow walk-through to block movement across its rectangular footprint. Painted floor fixtures and walls use tile controls.
+
+Use People & signs in the map builder to place shared characters and signs. Choose Apply to map, then save and publish. Players approach a sign and press E or tap its prompt. Leave space around exits and other interactions. Use the story's module map editor for encounters specific to one module.
 
 Under Layout → Building names, choose Reveal at entrance (the existing default), Reveal on approach (within 1.5 tiles of any side), Always show, or Keep hidden. Walk preview shows the selected behavior. Editing still shows building names. Hidden mode keeps entry available with a generic prompt. Authored mission instructions are unchanged. Discovered labels persist locally for that map version and playthrough. Save and publish to change the player experience.
+
+### Phase 5F.1 — Exit points and nested return routes
+
+Apply map-exits.sql once after item-settings.sql. In Map builder select the map the player is leaving. Choose **+ Exit point**, then click a walkable tile or drag over a rectangular area. Name the exit, choose **Press E or tap** or **Automatic**, and decide whether to display the marker. Pick the destination and click its map for the blue arrival point. Choose **Save exit**, try **Walk preview**, then **Publish map**. Click an existing exit with the same tool to edit it or remove the link.
+
+Manual exits can share a spawn or arrival point. Automatic exits must be away from arrival points and trigger only on entry. Keep the destination clear of building entrances, other automatic portals and obstacles. Multiple exits are supported within the 32-zone limit. Latest links follow new publications. Pinned versions stay fixed.
+
+When a building door starts a module, the game remembers the source module, intermediate portals and actual door in the local playthrough. After reload it resolves the saved route against published maps. Without a saved route it searches prior module maps for a matching door. A configured exit back to the parent takes precedence over the generated EXIT marker. Returning to a previously visited map in the route unwinds the trail. This keeps the intermediate factory's own return point available.

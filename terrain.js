@@ -2,7 +2,7 @@ import {drawZones} from './zone-portals.js'
 import {garden,office,itemArt} from './items.js'
 import {drawEquipment} from './equipment.js'
 import {fixtures,detail,solid} from './interiors.js'
-import {drawBuildings} from './buildings.js'
+import {drawBuildings,itemBounds} from './buildings.js'
 export const surfaces={g:'Grass',s:'Soil',c:'Concrete',r:'Road',p:'Path',w:'Water',a:'Sand',f:'Floor tile',b:'Wood'}
 export const builtins={tree:'Tree',crate:'Crate',lamp:'Lamp',...garden,...office}
 export const blankMap=()=>({format:1,name:'Untitled campus',width:60,height:36,meters:1,tiles:'g'.repeat(2160),props:[],assets:[]})
@@ -125,9 +125,17 @@ export function renderTerrain(ctx,d,art,view){
  for(const p of [...d.props].sort((a,b)=>a.y-b.y)){
   const img=art[p.type]
   if(!img?.width)continue
-  const w=size*img.width/16,h=size*img.height/16
-  ctx.drawImage(img,x(p.x)-w/2,y(p.y)+size*.4-h,w,h)
-  if(!preview&&p===selected){ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.strokeRect(x(p.x)-w/2,y(p.y)+size*.4-h,w,h)}
+  const b=itemBounds(p,img),w=size*b.w,h=size*b.h
+  ctx.save()
+  ctx.translate(x(p.x),y(p.y)+size*.4-h/2)
+  ctx.save()
+  ctx.rotate((p.turn||0)*Math.PI/2)
+  const [a,c]=p.turn%2?[h,w]:[w,h]
+  ctx.drawImage(img,-a/2,-c/2,a,c)
+  ctx.restore()
+  if(view.collision&&p.solid){ctx.fillStyle='#d1404866';ctx.fillRect(-w/2,-h/2,w,h)}
+  if(!preview&&p===selected){ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.strokeRect(-w/2,-h/2,w,h)}
+  ctx.restore()
  }
  drawEquipment(ctx,d,view)
  drawBuildings(ctx,d,view)

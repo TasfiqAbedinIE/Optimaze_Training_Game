@@ -3,7 +3,7 @@ import {campusCanvas} from './terrain.js'
 import {spawnPoint,passable,entrance} from './buildings.js'
 
 export function arrivalIssue(layout,{x,y}){
- if(atZone(layout,x,y))return 'Choose an arrival point outside other portals.'
+ if(atZone(layout,x,y)&&atZone(layout,x,y).portal.exit?.activation!=='manual')return 'Choose an arrival point outside other portals.'
  if(!passable(layout,x,y))return 'Choose walkable ground.'
  for(const b of layout.buildings||[]){
   const [a,c]=entrance(b)
@@ -31,6 +31,7 @@ export function portalEditor(root,rpc,source,building,apply){
  const link=$('#linkPortal'),status=$('[role=status]'),canvas=$('canvas'),ctx=canvas.getContext('2d')
  const saved=building.portal
  const zone=building.id?.startsWith('zone_')
+ const exit=building.exitPoint||saved?.exit
  if(zone){
   $('p').textContent='Walk into the zone to travel automatically. On a two-way link, leave the arrival marker and walk back onto it to return.'
   $('p').insertAdjacentHTML('afterend',`<div class="mbPair">
@@ -39,6 +40,18 @@ export function portalEditor(root,rpc,source,building,apply){
   </div>`)
   $('#zoneDirection').value=saved?.twoWay===false?'out':'both'
   $('#zoneFade').value=String(saved?.fade??500)
+  if(exit){
+   $('p').textContent='Choose a published destination and click its map to set the arrival point. Keep automatic exits off arrival tiles.'
+   $('#zoneDirection').parentElement.hidden=true
+   $('#zoneDirection').value='out'
+   $('p').insertAdjacentHTML('afterend',`<label>Exit name<input id="exitName" maxlength="60"></label>
+    <div class="mbPair"><label>Activation<select id="exitMode"><option value="manual">Press E or tap</option><option value="auto">Automatic</option></select></label>
+    <label>Exit marker<select id="exitMarker"><option value="yes">Visible</option><option value="no">Hidden</option></select></label></div>`)
+   $('#exitName').value=saved?.exit?.label||'Main exit'
+   $('#exitMode').value=saved?.exit?.activation||'manual'
+   $('#exitMarker').value=saved?.exit?.visible===false?'no':'yes'
+   link.textContent='Save exit'
+  }
  }
  let layout,arrival,background,request=0,revision
  $('#portalTitle').textContent=building.name+' · Portal editor'
@@ -55,7 +68,7 @@ export function portalEditor(root,rpc,source,building,apply){
   ctx.fillStyle='#1563df';ctx.fill();ctx.lineWidth=Math.max(2,canvas.width/300);ctx.strokeStyle='white';ctx.stroke()
   $('#arrivalText').textContent='Arrival · '+x+', '+y+' tiles'
   const issue=arrivalIssue(layout,arrival)
-  status.textContent=issue||'Click the map to move the blue arrival and return point.'
+  status.textContent=issue||(exit?'Click the map to set the arrival point.':'Click the map to move the blue arrival and return point.')
   link.disabled=!!issue
  }
  function loading(){
@@ -91,8 +104,9 @@ export function portalEditor(root,rpc,source,building,apply){
  link.onclick=()=>{
   if(!layout||arrivalIssue(layout,arrival))return
   if(building.interior&&!confirm('Replace this embedded interior with the map link? Undo restores the interior.'))return
+  if(exit&&!$('#exitName').value.trim()){status.textContent='Enter an exit name.';return}
   apply({id:map.value,revision,pinned:version.value!=='latest',arrival,name:layout.name,...(zone?{
-   twoWay:$('#zoneDirection').value==='both',fade:Number($('#zoneFade').value)
+   twoWay:$('#zoneDirection').value==='both',fade:Number($('#zoneFade').value),...(exit?{exit:{label:$('#exitName').value.trim(),activation:$('#exitMode').value,visible:$('#exitMarker').value==='yes'}}:{})
   }:{})})
   modal.close()
  }

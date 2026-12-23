@@ -1,3 +1,4 @@
+import {campus as buildCampus,passable,itemBounds} from '../buildings.js'
 import {garden,office as officeItems} from '../items.js'
 import {PGlite} from '@electric-sql/pglite'
 import fs from 'node:fs'
@@ -337,7 +338,16 @@ await maps('publish',{id:campus.id,revision:3})
 await db.exec('reset role')
 await db.exec(fs.readFileSync('live-maps.sql','utf8'))
 await db.exec(fs.readFileSync('item-library.sql','utf8'))
+await db.exec(fs.readFileSync('item-settings.sql','utf8'))
+await db.exec(fs.readFileSync('map-exits.sql','utf8'))
 await db.exec('set role anon')
+const exitPortal={...gate.portal,twoWay:false,exit:{label:'Main exit',activation:'manual',visible:true}}
+const exitMap={...terrain,zonePortals:[{...gate,x:0,y:7,w:1,portal:exitPortal}]}
+assert.deepEqual((await maps('save',{layout:exitMap})).layout.zonePortals,exitMap.zonePortals)
+for(const change of [{label:''},{activation:'auto'},{activation:'unknown'},{visible:'true'}]){
+ const bad={...exitMap,zonePortals:[{...exitMap.zonePortals[0],portal:{...exitPortal,exit:{...exitPortal.exit,...change}}}]}
+ await assert.rejects(maps('save',{layout:bad}))
+}
 const currentCampus=async()=> (await call('play',{code:'D1M2'})).campus
 assert.equal((await currentCampus()).revision,3)
 assert.equal((await call('play')).nodes.find(n=>n.id==='go').remote.revision,3)
@@ -371,6 +381,22 @@ for(const buildingNames of ['approach','always','hidden']){
 }
 await assert.rejects(maps('save',{layout:{...terrain,buildingNames:'bad'}}))
 await assert.rejects(maps('save',{layout:{...terrain,props:[{type:'unlisted',x:1,y:1}]}}))
+const prop={type:'sofa',x:4,y:5,width:40,height:20,scale:120,turn:1,solid:true}
+const sign={id:'actor_sign-road',type:'sign',scope:'',name:'Road',message:'HR to the left',x:24,y:24}
+const furnished={...terrain,props:[prop],signs:[sign]}
+assert.equal(itemBounds(prop).h,3)
+assert.equal(passable(furnished,4,4),false)
+assert.equal(passable(furnished,2.5,4),true)
+assert.equal(passable({...furnished,props:[{...prop,solid:false}]},4,4),true)
+const level=buildCampus(furnished),path=level.route(16,64,112,64)
+assert.ok(path.length&&path.every(([x,y])=>level.clear(x,y)))
+const roomMap=await maps('save',{layout:furnished})
+const version=await maps('publish',{id:roomMap.id,revision:1})
+assert.deepEqual(version.layout.signs,[sign])
+assert.deepEqual(version.layout.props,[prop])
+await assert.rejects(maps('save',{layout:{...furnished,spawn:{x:4,y:4}}}))
+await assert.rejects(maps('save',{layout:{...furnished,props:[{...prop,turn:9}]}}))
+await assert.rejects(maps('save',{layout:{...furnished,signs:[{...sign,x:500}]}}))
 await db.exec('reset role')
 console.log('passed')
 }catch(e){console.error(e.message,e.where,e.detail);process.exitCode=1}

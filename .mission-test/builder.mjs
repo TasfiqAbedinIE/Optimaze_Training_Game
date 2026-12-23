@@ -27,7 +27,7 @@ try{
  await db.exec(readFileSync('equipment.sql','utf8'))
  await db.exec(readFileSync('responses.sql','utf8'))
  await db.exec(readFileSync('start-events.sql','utf8'))
- for(const migration of ['attributes','player-history','attribute-scale','zone-portals','activity-attributes','sequences','character-library','cross-map','live-maps','item-library'])await db.exec(readFileSync(migration+'.sql','utf8'))
+ for(const migration of ['attributes','player-history','attribute-scale','zone-portals','activity-attributes','sequences','character-library','cross-map','live-maps','item-library','item-settings','map-exits'])await db.exec(readFileSync(migration+'.sql','utf8'))
  await db.exec("set role anon")
  const p=await browser.newPage({viewport:{width:1440,height:900}})
  const errors=[]
@@ -189,6 +189,18 @@ try{
  await p.locator('#snap').uncheck()
  await click('Move')
  await drag(9.5,11.5,22.2,10.2)
+ await click('Rotate item 90°')
+ await p.locator('#itemScale').fill('150')
+ await p.locator('#itemScale').press('Tab')
+ await p.locator('#through').uncheck()
+ await click('People & signs')
+ await click('+ Sign')
+ const signCanvas=p.getByLabel('Campus layout')
+ const rect=await signCanvas.boundingBox()
+ await signCanvas.click({position:{x:rect.width*.12,y:rect.height*.5}})
+ await p.locator('.mapStudio .props').getByLabel('Name',{exact:true}).fill('East gate')
+ await p.getByLabel('Interaction text').fill('HR is straight ahead')
+ await click('Apply to map')
  const png=Buffer.from(await p.locator('#props canvas').first().evaluate(el=>el.toDataURL().split(',')[1]),'base64')
  await p.locator('#png').setInputFiles({name:'custom.png',mimeType:'image/png',buffer:png})
  await p.locator('#props').getByText('custom.png').waitFor({state:'attached'})
@@ -262,6 +274,10 @@ try{
  assert.equal(layout.tiles[65],'w')
  assert.ok(layout.buildings[0].interior.tiles.includes('L'))
  assert.equal(layout.props.length,26)
+ assert.equal(layout.signs[0].name,'East gate')
+ assert.equal(layout.props[24].turn,1)
+ assert.equal(layout.props[24].scale,150)
+ assert.equal(layout.props[24].solid,true)
  assert.equal(layout.assets.length,1)
  assert.equal(layout.machines.length,1)
  assert.equal(layout.machines[0].cycle,14.5)
@@ -310,6 +326,15 @@ try{
   await p.locator('#portalEditor canvas').click()
   if(process.env.CAPTURE)await p.locator('#builder').screenshot({path:'.mission-test/portal.png'})
   await click('Link map')
+  await click('+ Exit point')
+  await board.click({position:pt(10.5,18.5)})
+  await p.getByLabel('Exit name').fill('Office shortcut')
+  await p.locator('#portalEditor canvas').click()
+  await click('Save exit')
+  await click('+ Exit point')
+  await board.click({position:pt(10.5,18.5)})
+  assert.equal(await p.inputValue('#exitName'),'Office shortcut')
+  await p.locator('#cancelPortal').click()
   await click('+ Zone portal')
   await drag(13.5,17.5,14.5,19.5)
   await p.locator('#portalEditor canvas').click()
@@ -549,6 +574,64 @@ try{
   await p.getByText(/joining register/).waitFor({timeout:15000})
   assert.equal((await progress()).module,'D1M2')
   if(process.env.SEQUENCE==='full')assert.ok((await progress()).scores.Creativity>=2)
+ }else if(process.env.EXITS){
+  await p.getByText('Module complete',{exact:true}).waitFor()
+  const maps=async(action,payload)=>(await db.query("select public.game_maps($1,'mock',$2) as result",[action,JSON.stringify(payload)])).rows[0].result
+  const publishMap=async layout=>{
+   const draft=await maps('save',layout)
+   const published=await maps('publish',{id:draft.id,revision:draft.revision})
+   assert.ok(published.published,published.error)
+   return published
+  }
+  const root=await maps('open',{id:saved.id})
+  const hr=root.layout.buildings.find(b=>b.portal)
+  const ie=await maps('open',{id:hr.portal.id})
+  const entry={...hr.portal,arrival:{x:30.5,y:18.5}}
+  const middle=await publishMap({layout:{...blankMap(),name:'Factory Map - 2',buildings:[{...hr,name:'IE',x:12,y:7,w:7,h:5,side:'south',portal:entry}]}})
+  const zone=root.layout.zonePortals.find(z=>!z.portal.exit)
+  zone.portal={...zone.portal,id:middle.id,name:'Factory Map - 2',revision:1,arrival:{x:15.5,y:18.5}}
+  await publishMap({id:root.id,revision:root.revision,layout:root.layout})
+  if(process.env.EXITS!=='implicit'){
+   const exit={label:'IE exit',activation:process.env.EXITS,visible:true}
+   ie.layout.zonePortals=[{id:'zone_ie',x:33,y:17,w:2,h:3,portal:{...zone.portal,twoWay:false,arrival:{x:15.5,y:15.5},exit}}]
+   await publishMap({id:ie.id,revision:ie.revision,layout:ie.layout})
+  }
+  await p.reload()
+  const world=p.locator('#world canvas')
+  const walk=async(x,y)=>{
+   const box=await world.boundingBox()
+   const [w,h]=await world.evaluate(c=>[c.width,c.height])
+   await world.click({position:{x:x*16*box.width/w,y:y*16*box.height/h}})
+  }
+  await p.getByText('Enter HR [E]').waitFor()
+  await walk(14,18.5)
+  await p.locator('#world canvas[aria-label="Factory Map - 2"]').waitFor()
+  await p.keyboard.down('w')
+  await p.getByText('Enter IE [E]').waitFor()
+  await p.keyboard.up('w')
+  await p.keyboard.press('e')
+  await p.locator('#world canvas[width="960"]').waitFor()
+  await p.waitForTimeout(400)
+  await p.reload()
+  await p.locator('#world canvas[width="960"]').waitFor()
+  if(process.env.EXITS==='implicit'){
+   await p.getByText('Exit to Factory Map - 2 [E]').waitFor()
+   await p.keyboard.press('e')
+  }else{
+   await walk(33.5,18.5)
+   if(process.env.EXITS==='manual'){
+    await p.getByText('IE exit [E]').waitFor()
+    await p.keyboard.press('e')
+   }
+  }
+  await p.locator('#world canvas[aria-label="Factory Map - 2"]').waitFor()
+  await p.reload()
+  await p.locator('#world canvas[aria-label="Factory Map - 2"]').waitFor()
+  await walk(15.5,18.5)
+  await p.locator('#world canvas[aria-label="Sewing campus"]').waitFor()
+  const current=(await db.query("select public.game_story('load','mock') as doc")).rows[0].doc
+  assert.equal(current.story.code,'D1M2')
+  assert.equal(current.pendingStart,true)
  }else if(process.env.EVENTS){
   await p.getByText('Module complete',{exact:true}).waitFor()
   await p.click('#close')

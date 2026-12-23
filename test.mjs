@@ -306,6 +306,7 @@ const click=s=>p.getByRole('button',{name:s,exact:true}).click()
  await label('HR').waitFor()
  // Follow a zone portal to another published floor, then use a marked tile.
  const floor={...layout,name:'Workshop',characters:[{id:'guide',type:'npc',name:'Guide',x:208,y:280,role:'Employee'}]}
+ floor.signs=[{type:'sign',id:'actor_sign-road',name:'Roadside',message:'Turn left at HR.',scope:'',x:176,y:272}]
  tripStory.campus.destinations={'floor:1':floor}
  tripStory.campus.layout.zonePortals=[{id:'passage',x:12,y:16,w:1,h:2,portal:{id:'floor',revision:1,arrival:{x:10.5,y:17.5},twoWay:true}}]
  for(const kind of ['zone','npc']){
@@ -316,11 +317,22 @@ const click=s=>p.getByRole('button',{name:s,exact:true}).click()
   await p.clock.pauseAt(new Date(await p.evaluate(()=>Date.now()+1500)))
   await walk('d',200)
   await p.getByLabel('Workshop',{exact:true}).waitFor()
+  const readSign=async()=>{
+   await click('Read Roadside [E]')
+   await p.getByText('Turn left at HR.',{exact:true}).waitFor()
+   await p.click('#close')
+  }
+  await readSign()
   await walk('d',144)
   await p.clock.resume()
   if(kind==='npc')await click('Talk to Guide [E]')
   await p.getByRole('heading',{name:'Module complete'}).waitFor()
   assert.equal(saved.outcome.module,'D1M3')
+  await p.click('#close')
+  // Reopen the completed module on a campus with a shared sign at spawn.
+  saved.story={...tripStory,campus:{id:'road',revision:1,layout:{...layout,name:'Road',signs:[{...floor.signs[0],x:172,y:272}]}}}
+  await p.reload()
+  await readSign()
  }
 }
 }finally{await browser.close();await server.close()}

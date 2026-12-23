@@ -15,7 +15,7 @@ export function placementError(e,entities,layout){
   if(e.x-e.w/2<0||e.y-e.h/2<0||e.x+e.w/2>width||e.y+e.h/2>height)return 'Keep the full zone inside the campus.'
   return
  }
- const reserved=[...doors,...(e.id.startsWith('actor_')?[]:(layout?.characters||[]).map(o=>[o.x,o.y])),...guides,...entities.filter(o=>o!==e&&o.type!=='zone').map(o=>[o.x,o.y])]
+ const reserved=[...doors,...(e.id.startsWith('actor_')?[]:[...layout?.characters||[],...layout?.signs||[]].map(o=>[o.x,o.y])),...guides,...entities.filter(o=>o!==e&&o.type!=='zone').map(o=>[o.x,o.y])]
  if(reserved.some(([x,y])=>Math.hypot(x-e.x,y-e.y)<28))return 'Move farther from other markers, signs or entrances.'
 }
 export function editMap(root,doc,node,save,maps,record=null,onProfile=()=>{}){
@@ -35,8 +35,8 @@ export function editMap(root,doc,node,save,maps,record=null,onProfile=()=>{}){
  const title=id=>layout?.buildings?.find(b=>b.id===id)?.name||id
  canvas.width=width;canvas.height=height;canvas.style.aspectRatio=width+'/'+height
  const terrain=layout?campusCanvas(layout,()=>paint()):null
- const entities=structuredClone((record?layout.characters:doc.entities)||[]),missions=record?[]:doc.nodes.filter(n=>n.type==='exploration')
- const picking=!record&&node.type==='exploration'
+ const entities=structuredClone((record?[...layout.characters||[],...layout.signs||[]]:doc.entities)||[]),missions=record?[]:doc.nodes.filter(n=>n.type==='exploration')
+ const picking=!record&&node.type==='exploration'&&!node.remote
  let target=picking?node.target:null,active=entities.find(e=>e.id===target),tool='',drag
  const status=text=>$('p').textContent=text
  const action=(parent,text,fn)=>{
@@ -48,10 +48,11 @@ export function editMap(root,doc,node,save,maps,record=null,onProfile=()=>{}){
  picker.add(new Option('Module · '+(doc.campus?.layout.name||'Default campus'),''))
  if(record){
   $('.cancel').textContent='Close'
-  $('.publish').textContent='Save map draft'
-  $('span').textContent='Characters are shared across modules using this map. Publish the map in Map builder to make a new version.'
+  $('.publish').textContent=record.apply?'Apply to map':'Save map draft'
+  $('span').textContent='People and signs are shared across modules using this map. Publish the map in Map builder to make a new version.'
  }
- maps('list',{}).then(({maps:list})=>{
+ if(record?.apply){picker.parentElement.hidden=true;$('h2').textContent='People & signs'}
+ else maps('list',{}).then(({maps:list})=>{
   for(const m of list)picker.add(new Option('Draft · '+m.name,m.id))
   picker.value=record?.id||''
  }).catch(err=>status(err.message))
@@ -67,13 +68,13 @@ export function editMap(root,doc,node,save,maps,record=null,onProfile=()=>{}){
    editMap(root,doc,node,save,maps,next,onProfile)
   }catch(err){status(err.message)}finally{modal.inert=false}
  }
- $('.cancel').onclick=()=>{if(!record||original===JSON.stringify(entities)||confirm('Discard unsaved character edits?'))modal.close()}
+ $('.cancel').onclick=()=>{if(!record||original===JSON.stringify(entities)||confirm('Discard unsaved map elements?'))modal.close()}
  modal.oncancel=event=>{
-  if(record&&original!==JSON.stringify(entities)&&!confirm('Discard unsaved character edits?'))event.preventDefault()
+  if(record&&original!==JSON.stringify(entities)&&!confirm('Discard unsaved map elements?'))event.preventDefault()
  }
  modal.onclose=()=>modal.remove()
  for(const [key,label] of Object.entries(entityTypes)){
-  if(record&&key!=='npc')continue
+  if(record&&key!=='npc'&&key!=='sign')continue
   const b=action($('.palette'),'+ '+label,()=>{
    playing=pickingPoint=profile=null
    tool=tool===key?'':key
@@ -114,7 +115,7 @@ export function editMap(root,doc,node,save,maps,record=null,onProfile=()=>{}){
  }
  function paint(elapsed=0){
   const shown=playing?entities.map(e=>e===playing?walkFrame(e,elapsed):e):entities
-  if(terrain){ctx.drawImage(terrain,0,0);base.drawEntities(ctx,record?shown:[...(layout.characters||[]),...shown],true)}
+  if(terrain){ctx.drawImage(terrain,0,0);base.drawEntities(ctx,record?shown:[...layout.characters||[],...layout.signs||[],...shown],true)}
   else base.drawCampus(ctx,shown,true)
   ctx.font='bold 10px system-ui';ctx.textAlign='center'
   sites.forEach(([x,y,w,h],i)=>{
@@ -151,13 +152,13 @@ export function editMap(root,doc,node,save,maps,record=null,onProfile=()=>{}){
  function panel(){
   const layers=$('.layers'),props=$('.props')
   layers.replaceChildren();props.replaceChildren()
-  $('.mapTitle').textContent=picking?'Target · '+(entities.find(e=>e.id===target)?.name||title(target)):record?layout.name+' · Characters':doc.code+' · Map elements'
+  $('.mapTitle').textContent=picking?'Target · '+(entities.find(e=>e.id===target)?.name||title(target)):record?layout.name+' · Shared elements':doc.code+' · Map elements'
   for(const e of entities){
    const b=action(layers,entityTypes[e.type]+' · '+e.name,()=>{playing=pickingPoint=null;active=e;panel()})
    b.setAttribute('aria-pressed',String(active===e))
   }
   if(!active){
-   props.textContent=record?'Place or select a character. For mission targets, switch to the module view.':picking?'Click a building to select its entrance, or select a marker and use it as the target.':'Place a marker, then drag it to reposition. Open the map from an exploration card to assign a target.'
+   props.textContent=record?'Choose + Sign or + Character, then click the map. These elements appear in every module using this map.':picking?'Click a building to select its entrance, or select a marker and use it as the target.':'Place a marker, then drag it to reposition. Open the map from an exploration card to assign a target.'
    paint();return
   }
   const e=active
@@ -199,7 +200,7 @@ export function editMap(root,doc,node,save,maps,record=null,onProfile=()=>{}){
    }
   }
   field('message','Interaction text','textarea')
-  activityEffects(props,'Interaction attributes',e)
+  if(!record||e.type==='npc')activityEffects(props,'Interaction attributes',e)
   if(!record)field('scope','Visible during','select')
   if(e.type==='npc'){
    function changeWalk(route){
@@ -279,6 +280,7 @@ export function editMap(root,doc,node,save,maps,record=null,onProfile=()=>{}){
    if(entities.length>=60)return status('This module already has 60 elements.')
    const e={id:'map_'+crypto.randomUUID(),type:tool,name:entityTypes[tool]+' '+(entities.length+1),message:'',scope:'',...p}
    if(tool==='npc'){e.role='Employee';if(profile)Object.assign(e,profile);if(record)e.id='actor_'+crypto.randomUUID()}
+   if(record&&tool==='sign')e.id='actor_sign-'+crypto.randomUUID()
    const error=placementError(e,entities,layout)
    if(error)return status(error)
    entities.push(e);active=e;finish();return
@@ -339,14 +341,17 @@ export function editMap(root,doc,node,save,maps,record=null,onProfile=()=>{}){
    if(new Set(labels).size!==labels.length)return status('Give each choice for '+e.name+' different text.')
   }
   for(const m of missions){
+   if(m.remote)continue
    const id=m===node?target:m.target
    if(!places.includes(id)&&!entities.some(e=>e.id===id&&(!e.scope||e.scope===m.id)))
     return status('The target must be visible during '+m.id+'.')
   }
   if(record){
+   const next={...layout,characters:entities.filter(e=>e.type==='npc'),signs:entities.filter(e=>e.type==='sign')}
+   if(record.apply){record.apply(next);modal.close();return}
    modal.inert=true
    try{
-    const result=await maps('save',{id:record.id,revision:record.revision,layout:{...layout,characters:entities}})
+    const result=await maps('save',{id:record.id,revision:record.revision,layout:next})
     record.revision=result.revision
     original=JSON.stringify(entities)
     status('Saved '+layout.name+' · Draft '+record.revision)
@@ -355,6 +360,6 @@ export function editMap(root,doc,node,save,maps,record=null,onProfile=()=>{}){
   }
   save(entities,target);modal.close()
  }
- status(record?'Use + Character to add staff. Select a character to edit their role and dialogue.':'Choose a tool for mission elements. Switch to a map draft to edit its permanent characters.')
+ status(record?'Place a sign beside a road, or add a character. Select an element to edit its message.':'Choose a tool for mission elements. Switch to a map draft to edit permanent characters and signs.')
  modal.showModal();panel()
 }

@@ -1,4 +1,4 @@
-import {rectangle,atZone,crossing} from './zone-portals.js'
+import {rectangle,atZone,crossing,manualExit} from './zone-portals.js'
 import {garden,office} from './items.js'
 import {walkFrame} from './walks.js'
 import {catalog,equipmentArt,inspectMachine} from './equipment.js'
@@ -9,7 +9,8 @@ import {portalEditor} from './portal-editor.js'
 import {fixtures,floorPlan} from './interiors.js'
 import {artwork,blankMap,builtins,metric,paintTiles,renderTerrain,resizeMap,surfaces} from './terrain.js'
 import './map-builder.css'
-import {templates,buildingIssue,spawnPoint,passable,entrance,closeToBuilding} from './buildings.js'
+import {templates,buildingIssue,spawnPoint,passable,entrance,closeToBuilding,itemBounds} from './buildings.js'
+import {editMap} from './map-editor.js'
 
 const clamp=(v,min,max)=>Math.min(max,Math.max(min,v))
 const snapshot=d=>({...d,zonePortals:[...d.zonePortals||[]],machines:(d.machines||[]).map(m=>({...m})),buildings:(d.buildings||[]).map(b=>({...b})),props:d.props.map(p=>({...p})),assets:[...d.assets]})
@@ -25,16 +26,17 @@ export function openBuilder(root,rpc){
  <div class="mbWork">
  <div class="mbPanel"><div class="outdoor"><h3>Buildings</h3>
  <select id="template" aria-label="Building template"><option>Office</option><option>Factory</option><option>Warehouse</option></select>
- <button data-tool="building">+ Place building</button><button data-tool="zone">+ Zone portal</button></div><button data-tool="spawn">Set player start</button>
+ <button data-tool="building">+ Place building</button><button data-tool="zone">+ Zone portal</button><button data-tool="exit">+ Exit point</button></div><button data-tool="spawn">Set player start</button>
  <label class="mbCheck"><input id="collisions" type="checkbox"> Show collision</label>
  <h3>Library</h3>
+ <button class="outdoor" data-act="common">People &amp; signs</button>
  <button data-picker="surfaces">Terrain</button><button data-picker="tools">Tools</button><button data-picker="props">Items</button><button data-picker="equipment">Equipment</button>
  <label id="findStation">Find equipment<select id="stationList"></select></label>
  <b id="activeBrush"></b>
  <label>Brush size<select id="brush"><option value="1">1 tile</option><option value="3">3 × 3 tiles</option><option value="5">5 × 5 tiles</option></select></label>
  
  <button data-act="upload">+ Import PNG</button><input hidden id="png" type="file" accept="image/png">
- <p>Paint walls and furniture as solid tiles. Paint floor to erase them. Imported PNGs are decorative.</p></div>
+ <p>Use Move to select a placed item. Edit size, rotation and walk-through in Item properties. Floor fixtures are painted tiles.</p></div>
  <div class="mbCenter">
  <div class="mbTools"><button data-act="undo">Undo</button><button data-act="redo">Redo</button>
  <button class="indoor" data-act="apply">Apply interior</button><button class="indoor" data-act="cancel">Cancel interior</button>
@@ -43,7 +45,13 @@ export function openBuilder(root,rpc){
  <div class="mbTools"><button data-act="out" aria-label="Zoom out">−</button><span id="zoom"></span><button data-act="in" aria-label="Zoom in">+</button><button data-act="fit">Fit</button>
  <label><input type="checkbox" id="grid" checked> Grid</label><label><input type="checkbox" id="snap" checked> Snap to grid</label><span id="coords"></span></div>
  </div>
- <div class="mbPanel"><div id="machinePanel" hidden></div><div id="buildingPanel" hidden>
+ <div class="mbPanel">
+ <div id="itemPanel" hidden><h3>Item properties</h3><b id="itemName"></b>
+ <button data-act="turnItem">Rotate item 90°</button>
+ <label>Item size (%)<input type="number" id="itemScale" min="25" max="400" step="1"></label>
+ <label class="mbCheck"><input type="checkbox" id="through"> Allow walk-through</label>
+ <button data-act="resetItem">Reset item</button></div>
+ <div id="machinePanel" hidden></div><div id="buildingPanel" hidden>
  <h3>Building properties</h3><button data-act="portal">Portal editor</button><p id="linkedMap"></p><button class="gold" data-act="interior">Edit interior</button><button data-act="hr">Use HR floor plan</button><button data-act="clearRoom">Remove interior</button><label>Building name<input id="buildingName" maxlength="50"></label>
  <div class="mbPair"><label>Width in tiles<input type="number" id="bw" min="3" max="254" required></label><label>Depth in tiles<input type="number" id="bh" min="3" max="254" required></label></div>
  <label>Entrance side<select id="doorSide"><option>south</option><option>west</option><option>north</option><option>east</option></select></label>
@@ -92,7 +100,8 @@ export function openBuilder(root,rpc){
  const discard=()=>!dirty||confirm('Discard unsaved map changes?')
  function draw(){
   renderTerrain(ctx,preview?.layout||d,art,{size,left,top,grid:$('#grid').checked,selected,cursor,preview,editing:!preview,collision:$('#collisions').checked})
-  const actors=(preview?.layout||d).characters
+  const level=preview?.layout||d
+  const actors=[...level.characters||[],...level.signs||[]]
   if(actors?.length){
    ctx.save();ctx.translate(left,top);ctx.scale(size/16,size/16)
    drawEntities(ctx,preview?actors.map(a=>walkFrame(a,performance.now()-preview.begin)):actors);ctx.restore()
@@ -167,6 +176,13 @@ export function openBuilder(root,rpc){
   $('#stationList').replaceChildren(new Option('Select station…',''),...stations.map(m=>new Option(m.code+' · '+catalog[m.machine][0],m.id)))
   $('#stationList').value=selected?.machine?selected.id:''
   showMachine(selected,d.meters)
+  const item=d.props.includes(selected)
+  $('#itemPanel').hidden=!item
+  if(item){
+   $('#itemName').textContent=(builtins[selected.type]||d.assets.find(a=>a.id===selected.type)?.name)+' · '+(selected.turn||0)*90+'°'
+   $('#itemScale').value=selected.scale??100
+   $('#through').checked=!selected.solid
+  }
   const b=selected?.kind&&selected
   $('#buildingPanel').hidden=!b
   $('#activeBrush').textContent=tool==='machine'?catalog[station.machine][0]:tool==='place'?(builtins[prop]||d.assets.find(a=>a.id===prop)?.name):['brush','rectangle'].includes(tool)?tool+' · '+(surfaces[tile]||fixtures[tile]):tool
@@ -208,13 +224,37 @@ export function openBuilder(root,rpc){
   undo.push(old);if(undo.length>60)undo.shift()
   redo.length=0;dirty=true;update()
  }
+ btn('common').onclick=()=>{
+  if(dimensionsChanged())return say('Apply dimensions first.')
+  editMap(root,{},null,null,rpc,{layout:d,apply:layout=>{
+   const old=snapshot(d)
+   d=layout;selected=null;commit(old)
+   say('People and signs applied. Publish the map to share them across modules.')
+  }})
+ }
+ function changeItem(values){
+  if(!d.props.includes(selected))return
+  const old=snapshot(d),img=art[selected.type]
+  Object.assign(selected,{width:img.width,height:img.height},values)
+  const issue=selected.solid&&buildingIssue(d)
+  if(issue){
+   Object.assign(selected,{solid:false,turn:0,scale:100},old.props[d.props.indexOf(selected)])
+   update();return say(issue)
+  }
+  commit(old)
+  say(selected.solid?'Blocks movement. Use Show collision to see the footprint.':'Players can walk through this item.')
+ }
+ btn('turnItem').onclick=()=>changeItem({turn:((selected.turn||0)+1)%4})
+ btn('resetItem').onclick=()=>changeItem({turn:0,scale:100,solid:false})
+ $('#itemScale').onchange=e=>changeItem({scale:clamp(Math.round(Number(e.target.value)||100),25,400)})
+ $('#through').onchange=e=>changeItem({solid:!e.target.checked})
  function history(source,dest){
   if(!source.length||drag||preview)return
   dest.push(snapshot(d));d={...source.pop(),name:d.name};selected=null;dirty=true;fields();palette();update()
  }
  function mode(next){
   tool=next;selected=null;cursor=null
-  say(({zone:'Drag across a path to add a portal. Click an existing zone to edit or unlink it.',machine:'Click to place equipment on the tile grid. Choose Move to edit a station.',building:'Click to place the building. Leave one tile clear on all sides.',spawn:'Choose open ground for the blue player start marker.',brush:'Drag to paint. Scroll to zoom. Hold Space and drag to pan.',rectangle:'Drag across the tiles to fill a rectangle.',move:'Drag a building or prop to move it. Select a building to edit its properties.',remove:'Select a prop to remove it. Undo restores it.',pan:'Drag to pan. Choose Fit to center the entire map.',place:'Click on the map to place a prop.'})[tool])
+  say(({exit:'Click a tile or drag to mark an exit. Click an existing exit to edit or remove it.',zone:'Drag across a path to add a portal. Click an existing zone to edit or unlink it.',machine:'Click to place equipment on the tile grid. Choose Move to edit a station.',building:'Click to place the building. Leave one tile clear on all sides.',spawn:'Choose open ground for the blue player start marker.',brush:'Drag to paint. Scroll to zoom. Hold Space and drag to pan.',rectangle:'Drag across the tiles to fill a rectangle.',move:'Drag a building or prop to move it. Select a building to edit its properties.',remove:'Select a prop to remove it. Undo restores it.',pan:'Drag to pan. Choose Fit to center the entire map.',place:'Click on the map to place a prop.'})[tool])
   update()
  }
  for(const b of el.querySelectorAll('[data-picker]'))b.setAttribute('aria-label',b.textContent)
@@ -393,7 +433,8 @@ export function openBuilder(root,rpc){
  function hit(p){
   return d.machines?.find(m=>p.x>=m.x&&p.x<m.x+m.w&&p.y>=m.y&&p.y<m.y+m.h)||(d.buildings||[]).find(b=>p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h)||[...d.props].reverse().find(o=>{
    const img=art[o.type];if(!img)return false
-   return Math.abs(p.x-o.x)<=img.width/32&&p.y<=o.y+.4&&p.y>=o.y+.4-img.height/16
+   const b=itemBounds(o,img)
+   return p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h
   })
  }
  const round=v=>$('#snap').checked?Math.round(v):Math.round(v*4)/4
@@ -477,12 +518,15 @@ export function openBuilder(root,rpc){
  $('#template').onchange=()=>{duplicate=null;mode('building')}
  $('#collisions').onchange=draw
  function editZone(z){
-  portalEditor(el,rpc,record.id,{...z,name:'Zone portal'},portal=>{
+  const exitPoint=!!z.portal?.exit||!z.portal&&tool==='exit'
+  portalEditor(el,rpc,record.id,{...z,exitPoint,name:exitPoint?'Exit point':'Zone portal'},portal=>{
    const old=snapshot(d)
    d.zonePortals=(d.zonePortals||[]).filter(o=>o.id!==z.id)
    if(portal)d.zonePortals.push({...z,portal})
+   const issue=buildingIssue(d)
+   if(issue){d=old;update();return say(issue)}
    commit(old)
-   say(portal?'Zone linked to '+portal.name+'. Test it in Walk preview.':'Zone removed.')
+   say(portal?(exitPoint?'Exit linked to ':'Zone linked to ')+portal.name+'. Test it in Walk preview.':'Zone removed.')
   })
  }
  canvas.onpointerdown=e=>{
@@ -492,10 +536,10 @@ export function openBuilder(root,rpc){
   canvas.focus();canvas.setPointerCapture(e.pointerId)
   if(pan){drag={pan:true,x:e.clientX-left,y:e.clientY-top};return}
   const old=snapshot(d)
-  if(tool==='zone'){
+  if(tool==='zone'||tool==='exit'){
    const z=atZone(d,p.x,p.y)
    if(z)return editZone(z)
-   drag={old,start:p,mode:tool};return
+   drag={old,start:p,mode:'zone'};return
   }
   if(tool==='spawn'){
    const s=position(p)
@@ -524,17 +568,19 @@ export function openBuilder(root,rpc){
   }
   if(tool==='place'){
    if(d.props.length>=500)return say('Limit reached · 500 props per map.')
-   selected={type:prop,...position(p)};d.props.push(selected);commit(old);return
+   selected={type:prop,...position(p)};d.props.push(selected);commit(old)
+   $('#itemPanel').parentElement.scrollTop=0;return
   }
   if(tool==='remove'||tool==='move'){
    selected=hit(p)
    if(!selected)return update()
+   if(d.props.includes(selected))$('#itemPanel').parentElement.scrollTop=0
    if(selected.machine&&tool==='remove')return removeMachine()
    if(selected.machine)$('#machinePanel').parentElement.scrollTop=0
    if(selected.kind&&tool==='remove'){update();return say('Use Delete building in the properties panel.')}
    if(tool==='remove'){d.props.splice(d.props.indexOf(selected),1);selected=null;commit(old);return}
   }
-  drag={old,start:p,last:p,mode:tool,origin:selected?.kind||selected?.machine?{x:selected.x,y:selected.y}:null}
+  drag={old,start:p,last:p,mode:tool,origin:selected?{x:selected.x,y:selected.y}:null}
   if(tool==='brush')paintTiles(d,p,p,tile,Number($('#brush').value))
   if(tool==='rectangle')paintTiles(d,p,p,tile,1,true)
   draw()
@@ -556,8 +602,9 @@ export function openBuilder(root,rpc){
     if(drag.origin){
      if(Math.hypot(p.x-drag.start.x,p.y-drag.start.y)>.08){
       const snap=selected.machine?Math.round:round
-      selected.x=snap(drag.origin.x+p.x-drag.start.x)
-      selected.y=snap(drag.origin.y+p.y-drag.start.y)
+      const x=drag.origin.x+p.x-drag.start.x,y=drag.origin.y+p.y-drag.start.y
+      if(d.props.includes(selected))Object.assign(selected,position(bounded({x,y})))
+      else Object.assign(selected,{x:snap(x),y:snap(y)})
      }
     }else Object.assign(selected,position(p))
    }
@@ -578,11 +625,16 @@ export function openBuilder(root,rpc){
    if(drag.mode==='zone'){
     const z={...cursor,id:'zone_'+crypto.randomUUID()}
     cursor=drag=null;draw()
-    const issue=buildingIssue({...d,zonePortals:[...d.zonePortals||[],z]})
+    const issue=buildingIssue({...d,zonePortals:[...d.zonePortals||[],tool==='exit'?{...z,portal:{exit:{activation:'manual'}}}:z]})
     return issue?say(issue):editZone(z)
    }
    if(drag.origin){
     if(selected.x===drag.origin.x&&selected.y===drag.origin.y)update()
+    else if(d.props.includes(selected)){
+     const issue=selected.solid&&buildingIssue(d)
+     if(issue){d=drag.old;selected=null;update();say(issue)}
+     else commit(drag.old)
+    }
     else if(selected.machine)acceptMachine(drag.old)
     else acceptBuilding(drag.old)
    }else if((d.machines?.length||d.zonePortals?.length)&&['rectangle','brush'].includes(drag.mode)&&buildingIssue(d)){
@@ -609,6 +661,7 @@ export function openBuilder(root,rpc){
   const player=preview
   if(player.loading)return
   held.clear()
+  zone=zone||manualExit(player.layout,player.x,player.y)
   if(!zone&&player.back){
    Object.assign(player,player.trail.pop(),{back:false,door:null})
    return
@@ -657,7 +710,8 @@ export function openBuilder(root,rpc){
    for(const b of d.buildings||[])if(closeToBuilding(b,preview.x,preview.y))preview.seen.add(b)
   }else if(!d.buildingNames&&door)preview.seen.add(door)
   const entranceText=d.buildingNames==='hidden'?'Entrance':'Entrance · '+door?.name
-  say(preview.loading?'Loading destination…':preview.back?d.name+' · Return [E]':door?entranceText+(door.portal||door.interior?' · Enter [E]':''):nearby?nearby.name+' · '+nearby.message:preview.entry?d.name+(preview.entry.twoWay?' · Walk away and back to return':' · One-way'): 'Walk with WASD or arrow keys. Escape returns to editing.')
+  const exitZone=manualExit(d,preview.x,preview.y)
+  say(preview.loading?'Loading destination…':exitZone?exitZone.portal.exit.label+' [E]':preview.back?d.name+' · Return [E]':door?entranceText+(door.portal||door.interior?' · Enter [E]':''):nearby?nearby.name+' · '+nearby.message:preview.entry?d.name+(preview.entry.twoWay?' · Walk away and back to return':' · One-way'): 'Walk with WASD or arrow keys. Escape returns to editing.')
   size=cameraSize(canvas.width,canvas.height,d.width*16,d.height*16,d.camera)[0]/d.width
   left=offset(preview.x*size,canvas.width,d.width*size,left,d.camera)
   top=offset(preview.y*size,canvas.height,d.height*size,top,d.camera)

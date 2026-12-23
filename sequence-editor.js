@@ -19,7 +19,7 @@ export function sequenceScene(doc,steps,index){
    trail.push(s.portal);positions={}
   }
  }
- const entities=[...layout?.characters||[],...trail.length?[]:(doc.entities||[]).filter(e=>!e.scope)].map(e=>({...e,...positions[e.id]}))
+ const entities=[...layout?.signs||[],...layout?.characters||[],...trail.length?[]:(doc.entities||[]).filter(e=>!e.scope)].map(e=>({...e,...positions[e.id]}))
  return {destination,layout,locked,hint,trail,positions,entities}
 }
 export function sequenceIssue(doc,steps=doc.sequence||[]){

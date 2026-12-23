@@ -80,3 +80,5 @@
 #studio #builder #picker #props [hidden]{display:none!important}
 #studio #builder #props.noItems:after{content:'No matching items. Try another name or category.';display:block;padding:22px 0}
 @media(max-width:520px){#studio #builder #props [data-group]:not([hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}}
+#studio #builder #itemPanel:not([hidden]){display:grid;gap:9px;padding:12px;background:#deece2;border-radius:9px}
+#studio #builder #itemPanel h3{margin:0}
